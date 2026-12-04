@@ -184,6 +184,14 @@ table.md td{line-height:1.55}
 .btn.mini{padding:2px 9px;font-size:11.5px}
 .rec-foot{margin-top:7px}
 .rec-actions .btn{padding:3px 10px;font-size:11.8px}
+mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
+.annot{border-bottom:1px dashed #9a5b16;background:#fbf0e3;cursor:help}
+.markbar{position:fixed;z-index:120;display:flex;gap:4px;align-items:center;
+  background:#1f2a24;color:#fff;padding:5px 7px;border-radius:7px;box-shadow:0 6px 20px rgba(0,0,0,.22)}
+.markbar button{border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;
+  border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer;line-height:1.4}
+.markbar button:hover{background:rgba(255,255,255,.14)}
+.markbar input{width:130px;font-size:12px;padding:3px 6px;border-radius:5px;border:1px solid #555;background:#fff;color:#111}
 .row[data-st="符合"]>.cell.rec{box-shadow:inset 3px 0 0 #2f6b4f}
 .row[data-st="不符合"]>.cell.rec{box-shadow:inset 3px 0 0 #a33a33}
 .row[data-st="不适用"]>.cell.rec{box-shadow:inset 3px 0 0 #b9bcb6}
@@ -246,6 +254,14 @@ table.md td{line-height:1.55}
   <div class="rows" id="rows"></div>
   <div class="footer" id="foot"></div>
   <div class="toast" id="toast"></div>
+  <div id="markbar" class="markbar hidden">
+    <button type="button" data-mk="bold" title="加粗"><b>B</b></button>
+    <button type="button" data-mk="underline" title="下划线"><u>U</u></button>
+    <button type="button" data-mk="mark" title="高亮">高亮</button>
+    <button type="button" data-mk="annot" title="标注（写批注）">标注</button>
+    <input id="markNote" class="hidden" placeholder="批注文字，回车确认">
+    <button type="button" data-mk="remove" title="移除选区内的标注">移除</button>
+  </div>
 </div>
 
 <script>
@@ -417,6 +433,29 @@ function parseManifestText(txt){
   if(!m) return null;
   try{ return JSON.parse(m[1]); }catch(e){ return null; }
 }
+const MK_LABEL={bold:'加粗',underline:'下划线',mark:'高亮',annot:'标注'};
+function parseMarks(text){
+  const m=/(?:^|\n)\s*```json\s*\n([\s\S]*?)\n```/.exec(String(text||''));
+  if(!m) return [];
+  try{ const d=JSON.parse(m[1]); return Array.isArray(d.marks)?d.marks:[]; }catch(e){ return []; }
+}
+function serializeMarks(c){
+  const ms=c.marks||[];
+  const lines=['# 文字标注 · '+c.num+' '+c.title,'',
+    '> 本文件只记录对正文 / 条文说明的显示标注；原文 md 不被工具修改。',
+    '> 顶层 JSON 块为机器可读部分：block 是段序号，start / end 是该段文本里的字符偏移。','',
+    '```json',JSON.stringify({schema:1,chapter:c.dir,marks:ms},null,2),'```','',
+    '## 标注一览',''];
+  if(!ms.length) lines.push('（暂无标注）');
+  else ms.forEach((m,i)=>lines.push(
+    `${i+1}. \`${m.id}\` · ${m.side==='body'?'正文':'说明'} · ${MK_LABEL[m.type]||m.type}${m.note?' · '+m.note:''}`));
+  return lines.join('\n')+'\n';
+}
+async function writeMarks(){
+  const fh=await S.chapter.handle.getFileHandle('文字标注.md',{create:true});
+  const w=await fh.createWritable();
+  await w.write(serializeMarks(S.chapter)); await w.close();
+}
 async function readText(h,name){
   try{ const fh=await h.getFileHandle(name); return await (await fh.getFile()).text(); }
   catch(e){ return ''; }
@@ -434,7 +473,7 @@ function applyManifest(meta){
     dir:c.dir, num:String(c.num||''), title:nice(c.title||c.dir),
     entriesCount:Number(c.entries||0), notesCount:Number(c.notes||0), imagesCount:Number(c.images||0),
     body:c.body||'正文条目.md', note:c.note||'', record:c.record||'核对记录.md', imageDir:c.imageDir||'条文截图/',
-    appendix:!c.note, handle:null, entries:null, sections:[], meta:[], recordHeader:''
+    appendix:!c.note, handle:null, entries:null, sections:[], meta:[], recordHeader:'', marks:[]
   }));
 }
 function setStandard(id){
@@ -527,6 +566,7 @@ async function loadChapter(dir){
   const body=c.appendix?parseAppendix(bodyText):parseEntries(bodyText);
   const note=c.appendix?{meta:[],sections:[],entries:[]}:parseEntries(await readText(h,c.note));
   const recs=parseRecord(await readText(h,c.record));
+  c.marks=parseMarks(await readText(h,'文字标注.md'));
   const notes={};
   for(const ne of note.entries) for(const k of (ne.ids||[ne.id])) notes[k]=ne;
   c.entries=body.entries.map(e=>{
@@ -676,11 +716,38 @@ function mdToHtml(text){
   if(inList) out.push('</ul>');
   return out.join('');
 }
-function renderBlocks(blocks){
+function markedText(text,marks,bi){
+  const ms=marks.filter(m=>Number(m.block)===bi&&Number(m.end)>Number(m.start));
+  if(!ms.length) return esc(text);
+  const pts=new Set([0,text.length]);
+  for(const m of ms){
+    pts.add(Math.max(0,Math.min(text.length,Number(m.start))));
+    pts.add(Math.max(0,Math.min(text.length,Number(m.end))));
+  }
+  const cuts=[...pts].sort((a,b)=>a-b);
+  let out='';
+  for(let i=0;i<cuts.length-1;i++){
+    const a=cuts[i],b=cuts[i+1]; if(b<=a) continue;
+    let seg=esc(text.slice(a,b));
+    for(const m of ms){
+      if(Number(m.start)<=a&&Number(m.end)>=b){
+        if(m.type==='bold') seg='<strong>'+seg+'</strong>';
+        else if(m.type==='underline') seg='<u>'+seg+'</u>';
+        else if(m.type==='mark') seg='<mark class="mk">'+seg+'</mark>';
+        else if(m.type==='annot') seg='<span class="annot" data-annot="'+esc(m.note||'')+'" title="'+esc(m.note||'批注')+'">'+seg+'</span>';
+      }
+    }
+    out+=seg;
+  }
+  return out;
+}
+function renderBlocks(blocks,side,id){
+  const marks=side&&id&&S.chapter?(S.chapter.marks||[]).filter(m=>m.id===id&&m.side===side):[];
   const html=[];
-  for(const b of blocks||[]){
-    if(b.t==='p') html.push('<p>'+esc(b.v)+'</p>');
-    else if(b.t==='cap') html.push('<div class="cap">'+esc(b.v)+'</div>');
+  for(const [bi,b] of (blocks||[]).entries()){
+    const attr=' data-side="'+(side||'')+'" data-bi="'+bi+'"';
+    if(b.t==='p') html.push('<p'+attr+'>'+markedText(b.v,marks,bi)+'</p>');
+    else if(b.t==='cap') html.push('<div class="cap"'+attr+'>'+markedText(b.v,marks,bi)+'</div>');
     else if(b.t==='table'){
       const rows=b.rows||[]; if(!rows.length) continue;
       html.push('<div class="tblwrap"><table class="md"><thead><tr>'+
@@ -852,9 +919,9 @@ async function openChapter(dir,focusId,nav='push'){
     const imgsB=imgBar(e,'body'),imgsN=imgBar(e,'note');
     const noteHtml=e.note?
       ((e.note.ids&&e.note.ids.length>1?`<div class="note-range">联合说明 · 原书一条说明覆盖 ${esc(e.note.ids[0])}～${esc(e.note.ids[e.note.ids.length-1])}，本条共用</div>`:'')+
-       `<div class="text">${renderBlocks(e.note.blocks)}</div>${imgsN}`):
+       `<div class="text">${renderBlocks(e.note.blocks,'note',e.id)}</div>${imgsN}`):
       `<div class="note-missing"><span>${c.appendix?'附录无条文说明':'原书未给本条单独说明'}</span></div>`;
-    row.innerHTML=`<div class="cell"><div class="cellbody">${cellHead(e,false)}<div class="text">${renderBlocks(e.blocks)}</div>${imgsB}</div></div>`+
+    row.innerHTML=`<div class="cell"><div class="cellbody">${cellHead(e,false)}<div class="text">${renderBlocks(e.blocks,'body',e.id)}</div>${imgsB}</div></div>`+
       `<div class="cell"><div class="cellbody">${cellHead(e,true)}${noteHtml}</div></div>`+
       `<div class="cell rec" data-rec><div class="cellbody"></div></div>`;
     rows.appendChild(row);
@@ -932,6 +999,96 @@ $('#imgBtn').onclick=()=>{
   $('#imgBtn').classList.toggle('on',open);
   $('#imgBtn').textContent=open?'收起全部图':'展开全部图';
 };
+/* ===================== 文字标注（只写 文字标注.md，不改原文） ===================== */
+let MARKSEL=null;
+function closestBlock(node){
+  const el=node&&(node.nodeType===3?node.parentElement:node);
+  return el&&el.closest?el.closest('[data-bi]'):null;
+}
+function offsetIn(root,node,off){
+  const r=document.createRange();
+  r.selectNodeContents(root); r.setEnd(node,off);
+  return r.toString().length;
+}
+function readSelection(){
+  const sel=window.getSelection&&window.getSelection();
+  if(!sel||sel.isCollapsed||!sel.rangeCount) return null;
+  const a=closestBlock(sel.anchorNode),b=closestBlock(sel.focusNode);
+  if(!a||a!==b) return null;                 // 暂只支持同一段内选区
+  const text=sel.toString();
+  if(!text.trim()) return null;
+  const rowEl=a.closest('.row'); if(!rowEl) return null;
+  const oa=offsetIn(a,sel.anchorNode,sel.anchorOffset);
+  const ob=offsetIn(a,sel.focusNode,sel.focusOffset);
+  return {id:rowEl.dataset.id,side:a.dataset.side,bi:Number(a.dataset.bi),
+    start:Math.min(oa,ob),end:Math.max(oa,ob),text,
+    rect:sel.getRangeAt(0).getBoundingClientRect()};
+}
+function showMarkbar(s){
+  const bar=$('#markbar');
+  bar.classList.remove('hidden');
+  bar.style.left=Math.max(8,Math.min(window.innerWidth-280,s.rect.left))+'px';
+  bar.style.top=Math.max(8,s.rect.top-44)+'px';
+  $('#markNote').classList.add('hidden'); $('#markNote').value='';
+}
+function hideMarkbar(){
+  $('#markbar').classList.add('hidden'); MARKSEL=null;
+}
+function rerenderEntry(id){
+  const it=S.byId&&S.byId[id]; if(!it||!S.chapter) return;
+  const cells=it.row.querySelectorAll('.cell');
+  const t0=cells[0]&&cells[0].querySelector('.text');
+  if(t0) t0.innerHTML=renderBlocks(it.entry.blocks,'body',id);
+  const t1=cells[1]&&cells[1].querySelector('.text');
+  if(t1&&it.entry.note) t1.innerHTML=renderBlocks(it.entry.note.blocks,'note',id);
+}
+async function applyMark(type,note){
+  if(!MARKSEL||!S.chapter||!(type in MK_LABEL)) return;
+  S.chapter.marks.push({id:MARKSEL.id,side:MARKSEL.side,block:MARKSEL.bi,
+    start:MARKSEL.start,end:MARKSEL.end,type,note:note||''});
+  try{
+    await writeMarks(); rerenderEntry(MARKSEL.id); toast('已记录到 文字标注.md');
+  }catch(e){ S.chapter.marks.pop(); toast('保存失败：'+e.message); }
+  hideMarkbar();
+  if(window.getSelection) window.getSelection().removeAllRanges();
+}
+async function removeMarks(){
+  if(!MARKSEL||!S.chapter) return;
+  const s=MARKSEL, before=S.chapter.marks.length;
+  S.chapter.marks=S.chapter.marks.filter(m=>
+    !(m.id===s.id&&m.side===s.side&&Number(m.block)===s.bi&&Number(m.start)<s.end&&Number(m.end)>s.start));
+  if(S.chapter.marks.length===before){ toast('选区内没有标注'); return; }
+  try{ await writeMarks(); rerenderEntry(s.id); toast('已移除标注'); }
+  catch(e){ toast('保存失败：'+e.message); }
+  hideMarkbar();
+  if(window.getSelection) window.getSelection().removeAllRanges();
+}
+document.addEventListener('mouseup',ev=>{
+  if($('#markbar').contains(ev.target)) return;
+  if($('#appChapter').classList.contains('hidden')) return;
+  setTimeout(()=>{
+    const s=readSelection();
+    if(s){ MARKSEL=s; showMarkbar(s); } else hideMarkbar();
+  },0);
+});
+$('#markbar').addEventListener('click',async ev=>{
+  const btn=ev.target.closest('[data-mk]'); if(!btn) return;
+  ev.preventDefault();
+  const type=btn.dataset.mk;
+  if(type==='annot'){
+    const inp=$('#markNote');
+    if(inp.classList.contains('hidden')){ inp.classList.remove('hidden'); inp.focus(); return; }
+    const note=inp.value.trim();
+    if(!note){ toast('请填写批注文字'); return; }
+    await applyMark('annot',note);
+  }else if(type==='remove') await removeMarks();
+  else await applyMark(type,'');
+});
+$('#markNote').addEventListener('keydown',ev=>{
+  if(ev.key==='Enter'){ ev.preventDefault(); $('#markbar').querySelector('[data-mk="annot"]').click(); }
+  if(ev.key==='Escape') hideMarkbar();
+});
+
 /* ===================== 浏览器前进 / 后退 ===================== */
 function pushChapterState(dir){
   history.pushState({v:'chapter',dir},'', '#chapter/'+encodeURIComponent(dir));
