@@ -7,15 +7,20 @@ build_md.py —— 把"条文字面文本 + 锚点 + 裁图清单"组装成章�
   --lines   probe.py 产出的 lines.json（用来取每条的 PDF 页序）
   --crops   crop.py 产出的 manifest.json
   --out     拆解/<标准号>/ 目录
-  --kind    body（正文条目.md）| note（条文说明.md）
+  --kind    body | note | other（决定默认文件名与图片目录）
+  --file    显式指定输出 md 文件名，多栏时用 1-xxx.md / 2-xxx.md / 3-xxx.md
+  --record-file  审核记录文件名，默认 0-审核记录.md
+  --imgdir  图片目录名，默认按 kind 推断
+  --heading 条目标题级别：### 普通栏 / ## 附录整表栏
   --title   标准名称，如 "GB 50174-2017《数据中心设计规范》"
   --meta    附加到文首的说明行，可重复
-  --record  同时生成 核对记录.md（每条 **结论**：待核实）
+  --record  同时生成审核记录（每条 **结论**：待核实）
 
 用法：
   python build_md.py --text text.md --lines work/lines.json \
       --crops work/crops-body/manifest.json --out out/GB50174-2017 \
-      --kind body --title "GB 50174-2017《数据中心设计规范》" --record
+      --kind body --file 1-正文条目.md --record-file 0-审核记录.md \
+      --title "GB 50174-2017《数据中心设计规范》" --record
 """
 import argparse
 import json
@@ -121,10 +126,15 @@ def main():
     ap.add_argument('--lines', required=True)
     ap.add_argument('--crops')
     ap.add_argument('--out', required=True)
-    ap.add_argument('--kind', choices=['body', 'note'], default='body')
+    ap.add_argument('--kind', choices=['body', 'note', 'other'], default='body',
+                    help='栏目类型：body/note/other，决定默认文件名与图片目录')
     ap.add_argument('--title', required=True)
     ap.add_argument('--meta', action='append', default=[])
     ap.add_argument('--record', action='store_true')
+    ap.add_argument('--file', default='', help='输出 md 文件名，默认按 kind 推断；多栏时显式给 1-xxx.md / 2-xxx.md')
+    ap.add_argument('--record-file', default='0-审核记录.md', help='审核记录文件名')
+    ap.add_argument('--imgdir', default='', help='图片目录名，默认按 kind 推断')
+    ap.add_argument('--heading', choices=['###', '##'], default='###', help='条目标题级别，附录整表用 ##')
     args = ap.parse_args()
 
     entries, chapter_names, section_names = parse_text(open(args.text, encoding='utf-8').read())
@@ -134,8 +144,8 @@ def main():
         for c in json.load(open(args.crops, encoding='utf-8')):
             crops[c['num']] = c['files']
 
-    imgdir = '条文截图' if args.kind == 'body' else '条文说明'
-    mdname = '正文条目.md' if args.kind == 'body' else '条文说明.md'
+    imgdir = args.imgdir or ('条文截图' if args.kind == 'body' else '条文说明')
+    mdname = args.file or ('正文条目.md' if args.kind == 'body' else '条文说明.md')
 
     by_ch = {}
     for e in entries:
@@ -157,13 +167,13 @@ def main():
         out.append('')
 
         last_sec = None
-        rec = ['# 核对记录 · %s %s' % (ch, name), '']
+        rec = ['# 审核记录 · %s %s' % (ch, name), '']
         for e in group:
             if e['section'] and e['section'] != last_sec:
                 out.append('## %s %s' % (e['section'], section_names.get(e['section'], '')))
                 out.append('')
                 last_sec = e['section']
-            out.append('### %s%s' % (e['num'], (' ' + e['name']) if e['name'] else ''))
+            out.append('%s %s%s' % (args.heading, e['num'], (' ' + e['name']) if e['name'] else ''))
             out.append('')
             for b in e['blocks']:
                 if b['t'] == 'p':
@@ -189,7 +199,7 @@ def main():
         with open(os.path.join(cdir, mdname), 'w', encoding='utf-8', newline='\n') as f:
             f.write(re.sub(r'\n{3,}', '\n\n', '\n'.join(out)).rstrip() + '\n')
         if args.record:
-            with open(os.path.join(cdir, '核对记录.md'), 'w', encoding='utf-8', newline='\n') as f:
+            with open(os.path.join(cdir, args.record_file), 'w', encoding='utf-8', newline='\n') as f:
                 f.write('\n'.join(rec).rstrip() + '\n')
 
     print('生成 %d 章、%d 条 → %s' % (len(by_ch), cnt, args.out))

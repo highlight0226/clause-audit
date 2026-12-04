@@ -1,21 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-build_index.py —— 生成标准信息汇总 md（供核对工具秒开目录页）
+build_index.py —— 生成标准信息汇总 md（schema 2，多栏）
 
-扫描拆解目录，按章统计条目/说明/截图，输出 <标准号>.md：
-  - 顶层 ```json 块是机器可读部分（核对工具前端只读它生成目录页）
-  - 下面的人类可读表格只是概览
+扫描拆解目录里每章的编号 md，生成 columns：
+  - 1…N 号 md 是只读栏，按编号从左到右显示
+  - 0 号 md 是审核记录，固定最右、可编辑
+  - annotations.md 不参与编号，由顶层 annotationsFile 声明
 
-统计口径（与 verify.py 及现有 GB50174-2017.md 一致）：
-  - entries：正文条目.md 里的 ### 条数；附录A条目.md 用 ## 条数
-  - notes：条文说明.md 里的 ### 条数
+统计口径：
+  - entries：第一号栏的条目数（heading 从内容推断，或用 --column 指定）
+  - notes：标题含「说明」的栏的条目数
   - images：该章所有子目录里的 png/jpg/jpeg 文件数之和
-             （条文截图/ + 条文说明/ + 附录A表格/）
-  - imageDir：优先 条文截图/；没有则取第一个含图片的目录（如 附录A表格/）
+
+自动扫描之外的定制：用 --column 显式给出栏目（可重复），用 --record 指定 0 号文件。
+格式：--column 1:1-正文条目.md:正文条目:###
+      其四段依次为 编号:文件名:栏标题:条目标题级别（### 或 ##），最后一段可省略（自动推断）。
 
 用法：
   python build_index.py --root "拆解/GB50174-2017" --title "数据中心设计规范" --date 2026-12-04
-  python build_index.py --root "拆解/GB50174-2017" --stdout     # 只预览，不写文件
+  python build_index.py --root "拆解/GB50174-2017" --stdout
+  python build_index.py --root "拆解/XXX" --column 1:1-条文.md:条文:### --column 2:2-说明.md:说明:### \
+      --record 0-审核记录.md --annotations-file annotations.md
 """
 import argparse
 import datetime
@@ -26,8 +31,9 @@ import sys
 
 IMG_EXT = ('.png', '.jpg', '.jpeg')
 CH_DIR = re.compile(r'^(\d{2})_(.+)$')
-ENTRY = re.compile(r'(?m)^###\s+')
-APPX_ENTRY = re.compile(r'(?m)^##\s+')
+COL_FILE = re.compile(r'^(\d+)-(.+)\.md$')
+HEAD3 = re.compile(r'(?m)^###\s+')
+HEAD2 = re.compile(r'(?m)^##\s+')
 
 
 def read_text(path):
@@ -55,7 +61,51 @@ def pick_image_dir(cdir):
     return ''
 
 
-def chapter_info(cdir):
+def guess_heading(text):
+    if HEAD3.search(text):
+        return '###'
+    if HEAD2.search(text):
+        return '##'
+    return '###'
+
+
+def scan_columns(cdir, explicit, record_file):
+    cols = []
+    if explicit:
+        for spec in explicit:
+            parts = spec.split(':')
+            if len(parts) < 3:
+                print('忽略无效 --column：%s' % spec)
+                continue
+            num = int(parts[0])
+            fname, title = parts[1], parts[2]
+            heading = parts[3] if len(parts) > 3 else ''
+            if not heading:
+                heading = guess_heading(read_text(os.path.join(cdir, fname)))
+            cols.append({'num': num, 'file': fname, 'title': title, 'heading': heading})
+    else:
+        found = []
+        for name in os.listdir(cdir):
+            m = COL_FILE.match(name)
+            if not m or int(m.group(1)) == 0:
+                continue
+            found.append((int(m.group(1)), name, m.group(2)))
+        for num, fname, raw in sorted(found):
+            cols.append({
+                'num': num, 'file': fname, 'title': raw.replace('_', ' '),
+                'heading': guess_heading(read_text(os.path.join(cdir, fname))),
+            })
+    cols.sort(key=lambda x: x['num'])
+    if not record_file:
+        for name in sorted(os.listdir(cdir)):
+            m = COL_FILE.match(name)
+            if m and int(m.group(1)) == 0:
+                record_file = name
+                break
+    return cols, (record_file or '0-审核记录.md')
+
+
+def chapter_info(cdir, explicit, record_file, annotations_file):
     name = os.path.basename(cdir)
     m = CH_DIR.match(name)
     if not m:
@@ -63,36 +113,34 @@ def chapter_info(cdir):
     num, raw = m.group(1), m.group(2)
     title = raw.replace('_', ' ')
     title = re.sub(r'附录\s*A', '附录 A', title)
-    body = ''
-    if os.path.exists(os.path.join(cdir, '正文条目.md')):
-        body = '正文条目.md'
-    elif os.path.exists(os.path.join(cdir, '附录A条目.md')):
-        body = '附录A条目.md'
-    note = '条文说明.md' if os.path.exists(os.path.join(cdir, '条文说明.md')) else ''
-    record = '核对记录.md' if os.path.exists(os.path.join(cdir, '核对记录.md')) else '核对记录.md'
-    btxt = read_text(os.path.join(cdir, body))
-    ntxt = read_text(os.path.join(cdir, note))
-    entries = len(APPX_ENTRY.findall(btxt)) if body.startswith('附录') else len(ENTRY.findall(btxt))
+    cols, record = scan_columns(cdir, explicit, record_file)
+    entries = notes = 0
+    for idx, col in enumerate(cols):
+        text = read_text(os.path.join(cdir, col['file']))
+        n = len((HEAD2 if col['heading'] == '##' else HEAD3).findall(text))
+        if idx == 0:
+            entries = n
+        if '说明' in col['title']:
+            notes = n
     return {
         'dir': name,
         'num': str(int(num)),
         'title': title,
         'entries': entries,
-        'notes': len(ENTRY.findall(ntxt)),
+        'notes': notes,
         'images': count_images(cdir),
-        'body': body,
-        'note': note,
         'record': record,
         'imageDir': pick_image_dir(cdir),
+        'columns': cols,
     }
 
 
-def build(root, std_id, title, date):
+def build(root, std_id, title, date, explicit, record_file, annotations_file):
     chapters = []
     for name in sorted(os.listdir(root)):
         p = os.path.join(root, name)
         if os.path.isdir(p):
-            c = chapter_info(p)
+            c = chapter_info(p, explicit, record_file, annotations_file)
             if c:
                 chapters.append(c)
     totals = {
@@ -102,11 +150,12 @@ def build(root, std_id, title, date):
         'images': sum(c['images'] for c in chapters),
     }
     meta = {
-        'schema': 1,
+        'schema': 2,
         'id': std_id,
         'title': title,
         'generated': date,
         'totals': totals,
+        'annotationsFile': annotations_file,
         'chapters': chapters,
     }
     pretty_id = re.sub(r'([A-Za-z])(\d)', r'\1 \2', std_id)
@@ -114,7 +163,8 @@ def build(root, std_id, title, date):
         '# 标准信息 · %s' % pretty_id,
         '',
         '> 本文件供核对工具前端快速打开目录页使用。',
-        '> 前端先读本文件生成章节列表；进入某一章时，再按需读取该章的 `正文条目.md` / `条文说明.md` / `核对记录.md` 与截图。',
+        '> 前端先读本文件生成章节列表；进入某一章时，再按需读取该章的编号 md 与截图。',
+        '> 栏位约定：编号 1…N 的 md 按编号从左到右显示且只读；0 号「审核记录」固定最右，可编辑；`%s` 不参与编号。' % annotations_file,
         '> 顶层 JSON 块是机器可读部分，下面的表格只是给人看的概览。',
         '',
         '```json',
@@ -136,13 +186,17 @@ def build(root, std_id, title, date):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='生成标准信息汇总 md（供核对工具秒开目录页）')
+    ap = argparse.ArgumentParser(description='生成标准信息汇总 md（schema 2，多栏）')
     ap.add_argument('--root', required=True, help='拆解目录，如 拆解/GB50174-2017')
     ap.add_argument('--id', default='', help='标准号，默认取目录名')
     ap.add_argument('--title', default='', help='标准名称，如 数据中心设计规范')
     ap.add_argument('--date', default=datetime.date.today().isoformat(), help='生成日期 YYYY-MM-DD')
     ap.add_argument('--out', default='', help='输出文件路径，默认 <root>/<id>.md')
     ap.add_argument('--stdout', action='store_true', help='只打印到 stdout，不写文件')
+    ap.add_argument('--column', action='append', default=[],
+                    help='显式栏目 编号:文件名:栏标题:条目级别，可重复；不给则自动扫描 N-*.md')
+    ap.add_argument('--record', default='', help='0 号审核记录文件名，默认自动扫描 0-*.md')
+    ap.add_argument('--annotations-file', default='annotations.md', help='标注文件名，不参与编号')
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
@@ -150,7 +204,8 @@ def main():
         print('目录不存在：%s' % root)
         return 2
     std_id = args.id or os.path.basename(root)
-    text, totals = build(root, std_id, args.title, args.date)
+    text, totals = build(root, std_id, args.title, args.date,
+                         args.column, args.record, args.annotations_file)
 
     if args.stdout:
         # 走 buffer，避免 Windows 文本模式把 \n 转成 \r\n，保证与落盘内容一致。

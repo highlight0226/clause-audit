@@ -111,12 +111,12 @@ select.sel{width:104px;padding-right:4px;cursor:pointer;border:1px solid var(--l
   background:var(--surface);border-radius:6px;font-size:12.5px;color:var(--ink-2)}
 .progress{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
 .progress .bar{width:84px;margin:0}
-.gridhead{display:grid;grid-template-columns:1.12fr .98fr .9fr;position:sticky;top:54px;z-index:20;
+.gridhead{display:grid;grid-template-columns:repeat(var(--collen,2),minmax(0,1fr)) minmax(280px,1.1fr);position:sticky;top:54px;z-index:20;
   background:var(--bg);border-bottom:1px solid var(--line);padding:0 20px}
 .gridhead>div{padding:8px 14px;font-size:11.5px;letter-spacing:.6px;color:var(--muted);font-weight:600}
 .gridhead>div+div{border-left:1px solid var(--line)}
 .rows{padding:0 20px 80px}
-.row{display:grid;grid-template-columns:1.12fr .98fr .9fr;border-bottom:1px solid var(--line);background:var(--surface)}
+.row{display:grid;grid-template-columns:repeat(var(--collen,2),minmax(0,1fr)) minmax(280px,1.1fr);border-bottom:1px solid var(--line);background:var(--surface)}
 .row:first-child{border-top:1px solid var(--line)}
 .row:hover{background:#fcfcfa}
 .row>.cell{padding:14px 14px 16px;min-width:0}
@@ -251,7 +251,7 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
       </div>
     </div>
   </div>
-  <div class="gridhead" id="gridhead"><div>条文正文</div><div>条文说明</div><div>核对记录（Markdown）</div></div>
+  <div class="gridhead" id="gridhead"></div>
   <div class="rows" id="rows"></div>
   <div class="footer" id="foot"></div>
   <div class="toast" id="toast"></div>
@@ -280,7 +280,8 @@ const nice = t => String(t||'').replace(/附录\s*([A-Za-z0-9]+)\s*_/g,'附录 $
 const pct = (a,b) => b ? a/b*100 : 0;
 
 const S = { standards:[], manifests:{}, dirHandles:{}, std:'', meta:null, chapters:[], chapter:null,
-            cache:{}, items:[], byId:{}, query:'', status:'', searchRows:null, urls:[] };
+            cache:{}, items:[], byId:{}, query:'', status:'', searchRows:null, urls:[],
+            annotationsFile:'annotations.md' };
 
 function showLoading(v){ $('#loading').classList.toggle('hidden',!v); }
 function toast(msg){
@@ -454,7 +455,7 @@ function serializeMarks(c){
   return lines.join('\n')+'\n';
 }
 async function writeMarks(){
-  const fh=await S.chapter.handle.getFileHandle('文字标注.md',{create:true});
+  const fh=await S.chapter.handle.getFileHandle(S.annotationsFile||'annotations.md',{create:true});
   const w=await fh.createWritable();
   await w.write(serializeMarks(S.chapter)); await w.close();
 }
@@ -471,12 +472,17 @@ async function resolveFile(base,rel){
 
 function applyManifest(meta){
   S.meta=meta; S.searchRows=null;
-  S.chapters=(meta.chapters||[]).map(c=>({
-    dir:c.dir, num:String(c.num||''), title:nice(c.title||c.dir),
-    entriesCount:Number(c.entries||0), notesCount:Number(c.notes||0), imagesCount:Number(c.images||0),
-    body:c.body||'正文条目.md', note:c.note||'', record:c.record||'核对记录.md', imageDir:c.imageDir||'条文截图/',
-    appendix:!c.note, handle:null, entries:null, sections:[], meta:[], recordHeader:'', marks:[]
-  }));
+  S.annotationsFile=meta.annotationsFile||'annotations.md';
+  S.chapters=(meta.chapters||[]).map(c=>{
+    const cols=(c.columns||[]).slice().sort((a,b)=>Number(a.num)-Number(b.num));
+    return {
+      dir:c.dir, num:String(c.num||''), title:nice(c.title||c.dir),
+      entriesCount:Number(c.entries||0), notesCount:Number(c.notes||0), imagesCount:Number(c.images||0),
+      columns:cols, record:c.record||'0-审核记录.md', imageDir:c.imageDir||'条文截图/',
+      appendix:!cols.some(x=>/说明/.test(x.title||'')),
+      handle:null, entries:null, sections:[], meta:[], recordHeader:'', marks:[]
+    };
+  });
 }
 function setStandard(id){
   const meta=S.manifests[id];
@@ -564,21 +570,28 @@ async function loadChapter(dir){
   try{ h=await base.getDirectoryHandle(c.dir); }
   catch(e){ throw new Error('在所选目录中找不到章节目录：'+c.dir+'，请确认选的是标准目录本身'); }
   c.handle=h;
-  const bodyText=await readText(h,c.body);
-  const body=c.appendix?parseAppendix(bodyText):parseEntries(bodyText);
-  const note=c.appendix?{meta:[],sections:[],entries:[]}:parseEntries(await readText(h,c.note));
   const recs=parseRecord(await readText(h,c.record));
-  c.marks=parseMarks(await readText(h,'文字标注.md'));
-  const notes={};
-  for(const ne of note.entries) for(const k of (ne.ids||[ne.id])) notes[k]=ne;
-  c.entries=body.entries.map(e=>{
-    const ne=notes[e.id];
-    return {id:e.id,title:e.title,section:e.section,blocks:e.blocks,images:e.images,page:e.page||'',
-      note:ne?{blocks:ne.blocks,images:ne.images,page:ne.page||'',ids:ne.ids||[ne.id],range:ne.id}:null,
-      record:recs[e.id]||''};
+  c.marks=parseMarks(await readText(h,S.annotationsFile));
+  const colData={};
+  for(const col of c.columns){
+    const txt=await readText(h,col.file);
+    const parsed=(col.heading==='##')?parseAppendix(txt):parseEntries(txt);
+    const byId={};
+    for(const e of parsed.entries) for(const k of (e.ids||[e.id])) byId[k]=e;
+    colData[col.num]={byId,sections:parsed.sections||[],meta:parsed.meta||[],parsed};
+  }
+  const mainNum=c.columns.length?c.columns[0].num:null;
+  const main=colData[mainNum];
+  c.meta=main?main.meta:[]; c.sections=main?main.sections:[];
+  c.entries=(main?main.parsed.entries:[]).map(e=>{
+    const cols={};
+    for(const num of Object.keys(colData)){
+      const src=colData[num].byId[e.id];
+      cols[num]=src?{blocks:src.blocks,images:src.images||[],page:src.page||'',ids:src.ids||[src.id],range:src.id}:null;
+    }
+    return {id:e.id,title:e.title,section:e.section,cols,record:recs[e.id]||''};
   });
-  c.meta=body.meta; c.sections=body.sections;
-  c.recordHeader='# 核对记录 · '+c.num+' '+c.title;
+  c.recordHeader='# 审核记录 · '+c.num+' '+c.title;
   return c;
 }
 window.setManifestText = async function(text,name,dirHandle){ await loadFromManifest(text,name,dirHandle); };
@@ -639,7 +652,7 @@ function renderHome(){
     }).join('');
     $$('#cards .card').forEach(el=>el.onclick=ev=>{ev.preventDefault();openChapter(el.dataset.dir);});
   }
-  $('#footer').textContent='纯前端版 · 选一次标准目录即可，进章节不再弹窗；目录页秒开，章节按需读取，结论写回各章「核对记录.md」。';
+  $('#footer').textContent='纯前端版 · 选一次标准目录即可，进章节不再弹窗；目录页秒开，章节按需读取，结论写回各章的 0 号审核记录。';
 }
 async function buildSearchRows(){
   if(S.searchRows) return S.searchRows;
@@ -649,11 +662,15 @@ async function buildSearchRows(){
     catch(e){ toast('加载章节失败：'+e.message); return []; }
     const rows=[];
     for(const c of S.chapters) for(const e of (c.entries||[])){
-      const body=blockText(e.blocks),note=e.note?blockText(e.note.blocks):'';
+      const texts={};
+      for(const num of Object.keys(e.cols||{})){
+        const d=e.cols[num]; texts[num]=d?blockText(d.blocks):'';
+      }
       rows.push({dir:c.dir,num:c.num,ctitle:c.title,id:e.id,
         name:e.title.startsWith(e.id)?e.title.slice(e.id.length).trim():e.title.trim(),
         secname:(c.sections.find(s=>s.num===e.section)||{}).name||'',
-        hay:(e.id+' '+e.title+'\n'+body+'\n'+note).toLowerCase(),body,note,
+        hay:(e.id+' '+e.title+'\n'+Object.values(texts).join('\n')).toLowerCase(),
+        body:texts[1]||'', note:texts[2]||'',
         status:statusOf(e.record)});
     }
     S.searchRows=rows;
@@ -776,12 +793,10 @@ function cellHead(entry,alt){
     (name?`<span class="tname">${esc(name)}</span>`:'')+
     `<span class="pg">${entry.page?'PDF '+esc(entry.page):''}</span></div>`;
 }
-function imgBar(entry,side){
-  const imgs=side==='body'?entry.images:(entry.note?entry.note.images:[]);
+function imgBar(imgs,page,side){
   if(!imgs||!imgs.length) return '';
-  const page=side==='body'?entry.page:(entry.note.page||'');
   return `<div class="imgbar"><button class="btn" data-toggle-img data-n="${imgs.length}">原文图 ${imgs.length}</button></div>`+
-    `<div class="figs hidden" data-figs data-side="${side}" data-page="${esc(page)}"></div>`;
+    `<div class="figs hidden" data-figs data-side="${esc(side)}" data-page="${esc(page||'')}"></div>`;
 }
 function renderRecord(item){
   const rec=item.saved||'',st=statusOf(rec),body=stripStatus(rec);
@@ -818,7 +833,7 @@ function renderRecord(item){
       item.saved=text; item.entry.record=text;
       await writeRecords();
       item.editing=false; renderRecord(item); updateProgress(); applyFilter();
-      toast('已写入 核对记录.md');
+      toast('已写入审核记录');
     }catch(e){ stateEl.textContent='保存失败：'+e.message; stateEl.className='state err'; }
   };
   item.finish=finish;
@@ -852,7 +867,7 @@ async function writeRecords(){
   const recs={};
   for(const e of S.chapter.entries) recs[e.id]=e.record||'';
   const text=serializeRecords(recs,S.chapter.recordHeader);
-  const fh=await S.chapter.handle.getFileHandle('核对记录.md',{create:true});
+  const fh=await S.chapter.handle.getFileHandle(S.chapter.record,{create:true});
   const w=await fh.createWritable();
   await w.write(text); await w.close();
 }
@@ -902,7 +917,9 @@ async function openChapter(dir,focusId,nav='push'){
   $('#title').textContent=c.num+' '+c.title;
   $('#imgBtn').textContent='展开全部图'; $('#imgBtn').classList.remove('on');
   $('#search').value=''; $('#stFilter').value='';
-  $('#gridhead').children[1].textContent=c.appendix?'说明（附录无）':'条文说明';
+  $('#appChapter').style.setProperty('--collen', c.columns.length);
+  $('#gridhead').innerHTML=c.columns.map(x=>'<div>'+esc(x.title)+'</div>').join('')+
+    '<div>审核记录（Markdown）</div>';
 
   const box=document.createElement('div');
   box.className='meta'; box.innerHTML=c.meta.map(m=>'<div>· '+esc(m)+'</div>').join('');
@@ -917,15 +934,23 @@ async function openChapter(dir,focusId,nav='push'){
       rows.appendChild(sec); lastSec=e.section;
     }
     const row=document.createElement('div'); row.className='row'; row.id='r-'+e.id; row.dataset.id=e.id;
-    row.dataset.search=(e.id+' '+e.title+' '+blockText(e.blocks)+' '+(e.note?blockText(e.note.blocks):'')).toLowerCase();
-    const imgsB=imgBar(e,'body'),imgsN=imgBar(e,'note');
-    const noteHtml=e.note?
-      ((e.note.ids&&e.note.ids.length>1?`<div class="note-range">联合说明 · 原书一条说明覆盖 ${esc(e.note.ids[0])}～${esc(e.note.ids[e.note.ids.length-1])}，本条共用</div>`:'')+
-       `<div class="text">${renderBlocks(e.note.blocks,'note',e.id)}</div>${imgsN}`):
-      `<div class="note-missing"><span>${c.appendix?'附录无条文说明':'原书未给本条单独说明'}</span></div>`;
-    row.innerHTML=`<div class="cell"><div class="cellbody">${cellHead(e,false)}<div class="text">${renderBlocks(e.blocks,'body',e.id)}</div>${imgsB}</div></div>`+
-      `<div class="cell"><div class="cellbody">${cellHead(e,true)}${noteHtml}</div></div>`+
-      `<div class="cell rec" data-rec><div class="cellbody"></div></div>`;
+    let hay=e.id+' '+e.title;
+    for(const num of Object.keys(e.cols||{})){
+      const d=e.cols[num]; if(d) hay+=' '+blockText(d.blocks);
+    }
+    row.dataset.search=hay.toLowerCase();
+    const cells=c.columns.map((col,idx)=>{
+      const d=(e.cols||{})[col.num];
+      const head=cellHead(e,idx>0);
+      if(!d) return '<div class="cell"><div class="cellbody">'+head+
+        '<div class="note-missing"><span>本栏无对应内容</span></div></div></div>';
+      const range=(d.ids&&d.ids.length>1)?
+        `<div class="note-range">联合说明 · 原书一条覆盖 ${esc(d.ids[0])}～${esc(d.ids[d.ids.length-1])}，本条共用</div>`:'';
+      return '<div class="cell"><div class="cellbody">'+head+range+
+        `<div class="text">${renderBlocks(d.blocks,String(col.num),e.id)}</div>`+
+        imgBar(d.images,d.page,String(col.num))+'</div></div>';
+    }).join('');
+    row.innerHTML=cells+'<div class="cell rec" data-rec><div class="cellbody"></div></div>';
     rows.appendChild(row);
     const item={entry:e,row,recCell:row.querySelector('[data-rec]>.cellbody'),textarea:null,editing:false,saved:e.record||'',finish:null};
     S.items.push(item); S.byId[e.id]=item; renderRecord(item);
@@ -973,8 +998,9 @@ $('#rows').addEventListener('click',async ev=>{
   const toggle=ev.target.closest('[data-toggle-img]');
   if(toggle){
     const figs=toggle.closest('.cellbody').querySelector('[data-figs]');
-    const imgs=figs.dataset.side==='body'?S.byId[toggle.closest('.row').dataset.id].entry.images:
-      (S.byId[toggle.closest('.row').dataset.id].entry.note||{}).images||[];
+    const item=S.byId[toggle.closest('.row').dataset.id];
+    const col=item&&item.entry.cols?item.entry.cols[figs.dataset.side]:null;
+    const imgs=col?col.images:[];
     const open=figs.classList.toggle('hidden')===false;
     toggle.classList.toggle('on',open);
     toggle.textContent=(open?'收起原文图':'原文图 '+toggle.dataset.n);
@@ -1001,7 +1027,7 @@ $('#imgBtn').onclick=()=>{
   $('#imgBtn').classList.toggle('on',open);
   $('#imgBtn').textContent=open?'收起全部图':'展开全部图';
 };
-/* ===================== 文字标注（只写 文字标注.md，不改原文） ===================== */
+/* ===================== 文字标注（只写 annotations.md，不改原文） ===================== */
 let MARKSEL=null;
 function closestBlock(node){
   const el=node&&(node.nodeType===3?node.parentElement:node);
@@ -1048,10 +1074,12 @@ function hideMarkbar(){
 function rerenderEntry(id){
   const it=S.byId&&S.byId[id]; if(!it||!S.chapter) return;
   const cells=it.row.querySelectorAll('.cell');
-  const t0=cells[0]&&cells[0].querySelector('.text');
-  if(t0) t0.innerHTML=renderBlocks(it.entry.blocks,'body',id);
-  const t1=cells[1]&&cells[1].querySelector('.text');
-  if(t1&&it.entry.note) t1.innerHTML=renderBlocks(it.entry.note.blocks,'note',id);
+  for(const [idx,col] of (S.chapter.columns||[]).entries()){
+    const cell=cells[idx]; if(!cell) continue;
+    const t=cell.querySelector('.text'); if(!t) continue;
+    const d=(it.entry.cols||{})[col.num];
+    if(d) t.innerHTML=renderBlocks(d.blocks,String(col.num),id);
+  }
 }
 function overlaps(m,s){
   return m.id===s.id&&m.side===s.side&&Number(m.block)===s.bi&&

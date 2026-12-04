@@ -1,43 +1,78 @@
 # -*- coding: utf-8 -*-
 """
-verify.py —— 拆解结果自检
+verify.py —— 拆解结果自检（schema 2 多栏）
 
 检查项：
-  1. md 里的相对链接是否都存在（图片）
-  2. 截图目录里是否有没被任何 md 引用的孤儿图
-  3. 正文条数与 核对记录.md 的条目数是否一致
-  4. 核对记录的结论值是否只出现 符合/不符合/不适用/待核实
-  5. 每个条目是否都挂了截图（缺图只告警，不算错误）
+  1. 每章至少有 1 个编号只读栏（1-*.md），且有 0 号审核记录（0-*.md）
+  2. 所有编号 md 里的图片链接是否存在
+  3. 图片目录里是否有没被任何 md 引用的孤儿图
+  4. 第一栏条目数与审核记录条目数是否一致
+  5. 审核记录的结论值是否只出现 符合/不符合/不适用/待核实
+  6. 第一栏每个条目是否都挂了截图（缺图只告警）
+  7. annotations.md 里引用的条款号、栏号是否有效（文件存在时检查）
+  8. 用 --index 时，顺带核对汇总 md 的 columns/record 与目录现状一致
 
 用法：
-  python verify.py --root "标准文件与拆解/拆解/GB50174-2017" [--strict]
+  python verify.py --root "拆解/GB50174-2017" [--strict]
+  python verify.py --root "拆解/GB50174-2017" --index GB50174-2017.md
 """
 import argparse
+import json
 import os
 import re
 import sys
 
-STATUS = re.compile(r'\*\*结论\*\*\s*[：:]\s*(\S+)')
+IMG_EXT = ('.png', '.jpg', '.jpeg')
+COL_FILE = re.compile(r'^(\d+)-(.+)\.md$')
 LINK = re.compile(r'\]\(([^)]+\.(?:png|jpg|jpeg))\)')
-HEAD = re.compile(r'^###\s+(\S+)', re.M)
-REC_HEAD = re.compile(r'^##\s+(\S+)\s*$', re.M)
+HEAD3 = re.compile(r'(?m)^###\s+(\S+)')
+HEAD2 = re.compile(r'(?m)^##\s+(\S+)')
+REC_HEAD = re.compile(r'(?m)^##\s+(\S+)\s*$')
+STATUS = re.compile(r'\*\*结论\*\*\s*[：:]\s*(\S+)')
+
+
+def read_text(path):
+    return open(path, encoding='utf-8').read() if os.path.isfile(path) else ''
+
+
+def guess_heading(text):
+    if HEAD3.search(text):
+        return '###'
+    if HEAD2.search(text):
+        return '##'
+    return '###'
+
+
+def scan_chapter(cdir):
+    cols, record = [], ''
+    for name in sorted(os.listdir(cdir)):
+        m = COL_FILE.match(name)
+        if not m:
+            continue
+        num = int(m.group(1))
+        if num == 0:
+            record = name
+        elif num > 0:
+            cols.append((num, name))
+    cols.sort()
+    return cols, record
 
 
 def check_chapter(cdir):
     errs, warns = [], []
-    body = os.path.join(cdir, '正文条目.md')
-    appx = os.path.join(cdir, '附录A条目.md')
-    src = body if os.path.exists(body) else appx
-    if not src:
-        return ['缺正文条目.md / 附录A条目.md'], []
+    cols, record = scan_chapter(cdir)
+    if not cols:
+        return ['没有编号只读栏（1-*.md）'], []
+    if not record:
+        errs.append('缺少 0 号审核记录（0-*.md）')
 
-    text = open(src, encoding='utf-8').read()
-    # 图片可能被正文、说明两处引用，合并统计
-    all_text = text
-    for extra in ('条文说明.md',):
-        p2 = os.path.join(cdir, extra)
-        if os.path.exists(p2):
-            all_text += '\n' + open(p2, encoding='utf-8').read()
+    texts = {}
+    for num, name in cols:
+        texts[num] = read_text(os.path.join(cdir, name))
+    all_text = '\n'.join(texts.values())
+    if record:
+        all_text += '\n' + read_text(os.path.join(cdir, record))
+
     links = LINK.findall(all_text)
     missing = [l for l in links if not os.path.exists(os.path.join(cdir, l))]
     if missing:
@@ -45,44 +80,91 @@ def check_chapter(cdir):
 
     used = set(os.path.basename(l) for l in links)
     orphans = []
-    for sub in ('条文截图', '条文说明', '附录A表格'):
-        d = os.path.join(cdir, sub)
-        if not os.path.isdir(d):
+    for sub in sorted(os.listdir(cdir)):
+        p = os.path.join(cdir, sub)
+        if not os.path.isdir(p) or sub.startswith('.'):
             continue
-        for fn in os.listdir(d):
-            if fn.lower().endswith(('.png', '.jpg')) and fn not in used:
+        for fn in os.listdir(p):
+            if fn.lower().endswith(IMG_EXT) and fn not in used:
                 orphans.append(sub + '/' + fn)
     if orphans:
         warns.append('孤儿图 %d 张：%s' % (len(orphans), ', '.join(orphans[:3])))
 
-    if src == appx:
-        ids = [x.strip() for x in re.findall(r'(?m)^##\s+(.+?)\s*$', text)]
-    else:
-        ids = HEAD.findall(text)
+    main_text = texts[cols[0][0]]
+    ids = (HEAD2 if guess_heading(main_text) == '##' else HEAD3).findall(main_text)
     if not ids:
-        errs.append('没解析到任何条目（正文 ### 或附录 ##）')
+        errs.append('第一栏没解析到任何条目（### 或 ##）')
 
-    rec_path = os.path.join(cdir, '核对记录.md')
-    if os.path.exists(rec_path):
-        rtext = open(rec_path, encoding='utf-8').read()
+    if record:
+        rtext = read_text(os.path.join(cdir, record))
         rids = REC_HEAD.findall(rtext)
         done = set(ids) & set(rids)
         if ids and len(done) < len(ids):
-            warns.append('记录缺 %d 条：%s' % (len(ids) - len(done),
-                                              ', '.join(sorted(set(ids) - set(rids))[:5])))
-        bad = [v for v in STATUS.findall(rtext) if v not in ('符合', '不符合', '不适用', '待核实')]
+            warns.append('审核记录缺 %d 条：%s' % (
+                len(ids) - len(done), ', '.join(sorted(set(ids) - set(rids))[:5])))
+        bad = [v for v in STATUS.findall(rtext)
+               if v not in ('符合', '不符合', '不适用', '待核实')]
         if bad:
             errs.append('非法结论值：%s' % ', '.join(sorted(set(bad))))
 
-    no_img = [] if src == appx else [i for i in ids if not any(i in l for l in links)]
-    if no_img:
-        warns.append('%d 条没有截图：%s' % (len(no_img), ', '.join(no_img[:5])))
+    # 附录按整表分页，条目没有独立截图，沿用旧版约定不做缺图检查。
+    if guess_heading(main_text) == '###':
+        no_img = [i for i in ids if not any(i in l for l in links)]
+        if no_img:
+            warns.append('%d 条没有截图：%s' % (len(no_img), ', '.join(no_img[:5])))
+
+    ann = os.path.join(cdir, 'annotations.md')
+    if os.path.isfile(ann):
+        m = re.search(r'```json\s*\n([\s\S]*?)\n```', read_text(ann))
+        if not m:
+            errs.append('annotations.md 没有可解析的 JSON 块')
+        else:
+            try:
+                data = json.loads(m.group(1))
+                valid_sides = set(str(n) for n, _ in cols)
+                for mark in data.get('marks', []):
+                    if str(mark.get('side')) not in valid_sides:
+                        errs.append('标注 side 无效：%s（条款 %s）' % (mark.get('side'), mark.get('id')))
+                    if mark.get('id') not in ids:
+                        warns.append('标注指向的条款号不存在：%s' % mark.get('id'))
+            except Exception as e:
+                errs.append('annotations.md JSON 解析失败：%s' % e)
+
     return errs, warns
 
 
+def check_index(root, index_path):
+    errs = []
+    txt = read_text(index_path)
+    m = re.search(r'```json\s*\n([\s\S]*?)\n```', txt)
+    if not m:
+        return ['汇总 md 没有可解析的 JSON 块']
+    try:
+        meta = json.loads(m.group(1))
+    except Exception as e:
+        return ['汇总 md JSON 解析失败：%s' % e]
+    if meta.get('schema') != 2:
+        errs.append('汇总 md schema 不是 2')
+    for c in meta.get('chapters', []):
+        cdir = os.path.join(root, c.get('dir', ''))
+        if not os.path.isdir(cdir):
+            errs.append('%s：目录不存在' % c.get('dir'))
+            continue
+        cols, record = scan_chapter(cdir)
+        declared = [(int(x.get('num')), x.get('file')) for x in c.get('columns', [])]
+        if sorted(declared) != sorted(cols):
+            errs.append('%s：columns 与目录不一致（声明 %s，实际 %s）' % (
+                c.get('dir'), declared, cols))
+        if c.get('record') != record:
+            errs.append('%s：record 不一致（声明 %s，实际 %s）' % (
+                c.get('dir'), c.get('record'), record))
+    return errs
+
+
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--root', required=True)
+    ap = argparse.ArgumentParser(description='拆解结果自检（schema 2 多栏）')
+    ap.add_argument('--root', required=True, help='拆解目录')
+    ap.add_argument('--index', default='', help='顺带核对汇总 md 与目录一致')
     ap.add_argument('--strict', action='store_true', help='有告警也返回非 0')
     args = ap.parse_args()
 
@@ -104,6 +186,13 @@ def main():
             print('       错误：' + e)
         for w in warns:
             print('       提示：' + w)
+
+    if args.index:
+        ierrs = check_index(args.root, args.index)
+        total_err += len(ierrs)
+        print('[%s] 汇总 md 一致性' % ('ERR ' if ierrs else ' OK '))
+        for e in ierrs:
+            print('       错误：' + e)
 
     print('\n合计：错误 %d，提示 %d' % (total_err, total_warn))
     if total_err or (args.strict and total_warn):
