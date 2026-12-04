@@ -191,6 +191,7 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
 .markbar button{border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;
   border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer;line-height:1.4}
 .markbar button:hover{background:rgba(255,255,255,.14)}
+.markbar button.on{background:rgba(255,255,255,.24);border-color:#fff}
 .markbar input{width:130px;font-size:12px;padding:3px 6px;border-radius:5px;border:1px solid #555;background:#fff;color:#111}
 .row[data-st="符合"]>.cell.rec{box-shadow:inset 3px 0 0 #2f6b4f}
 .row[data-st="不符合"]>.cell.rec{box-shadow:inset 3px 0 0 #a33a33}
@@ -255,12 +256,13 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
   <div class="footer" id="foot"></div>
   <div class="toast" id="toast"></div>
   <div id="markbar" class="markbar hidden">
-    <button type="button" data-mk="bold" title="加粗"><b>B</b></button>
-    <button type="button" data-mk="underline" title="下划线"><u>U</u></button>
-    <button type="button" data-mk="mark" title="高亮">高亮</button>
-    <button type="button" data-mk="annot" title="标注（写批注）">标注</button>
-    <input id="markNote" class="hidden" placeholder="批注文字，回车确认">
-    <button type="button" data-mk="remove" title="移除选区内的标注">移除</button>
+    <button type="button" data-mk="bold" title="加粗 / 再点一次取消"><b>B</b></button>
+    <button type="button" data-mk="underline" title="下划线 / 再点一次取消"><u>U</u></button>
+    <button type="button" data-mk="mark" title="高亮 / 再点一次取消">高亮</button>
+    <button type="button" data-mk="annot" title="添加带批注文字的标注">添加标注</button>
+    <input id="markNote" class="hidden" placeholder="批注文字">
+    <button type="button" data-mk="confirm" class="hidden">确认</button>
+    <button type="button" data-mk="remove" title="移除选区内的标注">移除标注</button>
   </div>
 </div>
 
@@ -1027,9 +1029,18 @@ function readSelection(){
 function showMarkbar(s){
   const bar=$('#markbar');
   bar.classList.remove('hidden');
-  bar.style.left=Math.max(8,Math.min(window.innerWidth-280,s.rect.left))+'px';
+  bar.style.left=Math.max(8,Math.min(window.innerWidth-300,s.rect.left))+'px';
   bar.style.top=Math.max(8,s.rect.top-44)+'px';
   $('#markNote').classList.add('hidden'); $('#markNote').value='';
+  $('#markbar [data-mk="confirm"]').classList.add('hidden');
+  syncMarkbar(s);
+}
+function syncMarkbar(s){
+  const active=new Set(((S.chapter&&S.chapter.marks)||[]).filter(m=>
+    m.id===s.id&&m.side===s.side&&Number(m.block)===s.bi&&Number(m.start)<s.end&&Number(m.end)>s.start).map(m=>m.type));
+  for(const b of Array.from($('#markbar').querySelectorAll('[data-mk]'))){
+    b.classList.toggle('on',active.has(b.dataset.mk));
+  }
 }
 function hideMarkbar(){
   $('#markbar').classList.add('hidden'); MARKSEL=null;
@@ -1042,26 +1053,36 @@ function rerenderEntry(id){
   const t1=cells[1]&&cells[1].querySelector('.text');
   if(t1&&it.entry.note) t1.innerHTML=renderBlocks(it.entry.note.blocks,'note',id);
 }
-async function applyMark(type,note){
+function overlaps(m,s){
+  return m.id===s.id&&m.side===s.side&&Number(m.block)===s.bi&&
+    Number(m.start)<s.end&&Number(m.end)>s.start;
+}
+async function toggleFormat(type){
   if(!MARKSEL||!S.chapter||!(type in MK_LABEL)) return;
-  S.chapter.marks.push({id:MARKSEL.id,side:MARKSEL.side,block:MARKSEL.bi,
-    start:MARKSEL.start,end:MARKSEL.end,type,note:note||''});
+  const s=MARKSEL, before=S.chapter.marks.slice();
+  const hit=S.chapter.marks.filter(m=>overlaps(m,s)&&m.type===type);
+  if(hit.length) S.chapter.marks=S.chapter.marks.filter(m=>!hit.includes(m));
+  else S.chapter.marks.push({id:s.id,side:s.side,block:s.bi,start:s.start,end:s.end,type,note:''});
   try{
-    await writeMarks(); rerenderEntry(MARKSEL.id); toast('已记录到 文字标注.md');
+    await writeMarks(); rerenderEntry(s.id); syncMarkbar(s);
+    toast((hit.length?'已取消':'已加')+MK_LABEL[type]);
+  }catch(e){ S.chapter.marks=before; toast('保存失败：'+e.message); }
+}
+async function addAnnot(note){
+  if(!MARKSEL||!S.chapter||!note) return;
+  const s=MARKSEL;
+  S.chapter.marks.push({id:s.id,side:s.side,block:s.bi,start:s.start,end:s.end,type:'annot',note});
+  try{
+    await writeMarks(); rerenderEntry(s.id); syncMarkbar(s); toast('已添加标注');
   }catch(e){ S.chapter.marks.pop(); toast('保存失败：'+e.message); }
-  hideMarkbar();
-  if(window.getSelection) window.getSelection().removeAllRanges();
 }
 async function removeMarks(){
   if(!MARKSEL||!S.chapter) return;
-  const s=MARKSEL, before=S.chapter.marks.length;
-  S.chapter.marks=S.chapter.marks.filter(m=>
-    !(m.id===s.id&&m.side===s.side&&Number(m.block)===s.bi&&Number(m.start)<s.end&&Number(m.end)>s.start));
-  if(S.chapter.marks.length===before){ toast('选区内没有标注'); return; }
-  try{ await writeMarks(); rerenderEntry(s.id); toast('已移除标注'); }
-  catch(e){ toast('保存失败：'+e.message); }
-  hideMarkbar();
-  if(window.getSelection) window.getSelection().removeAllRanges();
+  const s=MARKSEL, before=S.chapter.marks.slice();
+  S.chapter.marks=S.chapter.marks.filter(m=>!(m.type==='annot'&&overlaps(m,s)));
+  if(S.chapter.marks.length===before.length){ toast('选区内没有标注'); return; }
+  try{ await writeMarks(); rerenderEntry(s.id); syncMarkbar(s); toast('已移除标注'); }
+  catch(e){ S.chapter.marks=before; toast('保存失败：'+e.message); }
 }
 document.addEventListener('mouseup',ev=>{
   if($('#markbar').contains(ev.target)) return;
@@ -1075,17 +1096,24 @@ $('#markbar').addEventListener('click',async ev=>{
   const btn=ev.target.closest('[data-mk]'); if(!btn) return;
   ev.preventDefault();
   const type=btn.dataset.mk;
-  if(type==='annot'){
-    const inp=$('#markNote');
-    if(inp.classList.contains('hidden')){ inp.classList.remove('hidden'); inp.focus(); return; }
-    const note=inp.value.trim();
+  if(type==='bold'||type==='underline'||type==='mark') await toggleFormat(type);
+  else if(type==='annot'){
+    $('#markNote').classList.remove('hidden');
+    $('#markbar [data-mk="confirm"]').classList.remove('hidden');
+    $('#markNote').focus();
+  }
+  else if(type==='confirm'){
+    const note=$('#markNote').value.trim();
     if(!note){ toast('请填写批注文字'); return; }
-    await applyMark('annot',note);
-  }else if(type==='remove') await removeMarks();
-  else await applyMark(type,'');
+    await addAnnot(note);
+    $('#markNote').value='';
+    $('#markNote').classList.add('hidden');
+    $('#markbar [data-mk="confirm"]').classList.add('hidden');
+  }
+  else if(type==='remove') await removeMarks();
 });
 $('#markNote').addEventListener('keydown',ev=>{
-  if(ev.key==='Enter'){ ev.preventDefault(); $('#markbar').querySelector('[data-mk="annot"]').click(); }
+  if(ev.key==='Enter'){ ev.preventDefault(); $('#markbar').querySelector('[data-mk="confirm"]').click(); }
   if(ev.key==='Escape') hideMarkbar();
 });
 
