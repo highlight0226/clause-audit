@@ -179,6 +179,11 @@ table.md td{line-height:1.55}
 .chip-st:hover{border-color:var(--c);color:var(--c)}
 .chip-st[data-on]{background:var(--c);border-color:var(--c);color:#fff;font-weight:560}
 .chip-st[data-on]::before{content:"✓ ";font-size:10.5px}
+.chip-st:disabled{opacity:.5;cursor:not-allowed;border-color:var(--line);color:var(--muted)}
+.chip-st:disabled[data-on]{background:var(--c);border-color:var(--c);color:#fff;opacity:.85}
+.btn.mini{padding:2px 9px;font-size:11.5px}
+.rec-foot{margin-top:7px}
+.rec-actions .btn{padding:3px 10px;font-size:11.8px}
 .row[data-st="符合"]>.cell.rec{box-shadow:inset 3px 0 0 #2f6b4f}
 .row[data-st="不符合"]>.cell.rec{box-shadow:inset 3px 0 0 #a33a33}
 .row[data-st="不适用"]>.cell.rec{box-shadow:inset 3px 0 0 #b9bcb6}
@@ -232,8 +237,6 @@ table.md td{line-height:1.55}
         </select>
         <div class="progress"><div class="bar"><i id="pbar" style="width:0"></i></div><span id="ptext">0 / 0</span></div>
         <button class="btn" id="imgBtn">展开全部图</button>
-        <button class="btn" id="editBtn">开启编辑</button>
-        <button class="btn primary" id="saveAll" disabled>全部保存</button>
         <button class="btn ghost" id="prev">←</button>
         <button class="btn ghost" id="next">→</button>
       </div>
@@ -259,7 +262,7 @@ const nice = t => String(t||'').replace(/附录\s*([A-Za-z0-9]+)\s*_/g,'附录 $
 const pct = (a,b) => b ? a/b*100 : 0;
 
 const S = { standards:[], manifests:{}, dirHandles:{}, std:'', meta:null, chapters:[], chapter:null,
-            cache:{}, items:[], byId:{}, edit:false, query:'', status:'', searchRows:null, urls:[] };
+            cache:{}, items:[], byId:{}, query:'', status:'', searchRows:null, urls:[] };
 
 function showLoading(v){ $('#loading').classList.toggle('hidden',!v); }
 function toast(msg){
@@ -688,9 +691,10 @@ function renderBlocks(blocks){
   }
   return html.join('');
 }
-function chipsHtml(cur){
+function chipsHtml(cur,locked){
   return '<div class="chips">'+STATUSES.map(s=>
-    `<button type="button" class="chip-st c-${CODE[s]}" data-status="${s}"${s===cur?' data-on="1"':''}>${s}</button>`).join('')+'</div>';
+    `<button type="button" class="chip-st c-${CODE[s]}" data-status="${s}"${s===cur?' data-on="1"':''}`+
+    `${locked?' disabled title="先点「编辑本条」后才能修改结论"':''}>${s}</button>`).join('')+'</div>';
 }
 function syncChips(cell,cur){
   for(const b of cell.querySelectorAll('[data-status]')){
@@ -713,32 +717,44 @@ function imgBar(entry,side){
 function renderRecord(item){
   const rec=item.saved||'',st=statusOf(rec),body=stripStatus(rec);
   item.row.dataset.st=st||'none';
-  if(!S.edit){
-    item.recCell.innerHTML=chipsHtml(st)+
+  item.finish=null;
+  if(!item.editing){
+    item.recCell.innerHTML=chipsHtml(st,true)+
       (body?`<div class="rec-view">${mdToHtml(body)}</div>`:
-       `<div class="rec-view"><span class="empty">${st?'已标记结论，可补充说明':'未填写 · 点上方结论按钮，或开启编辑后记录'}</span></div>`);
+       `<div class="rec-view"><span class="empty">${st?'已标记结论，未填写说明':'未填写 · 点「编辑本条」后可标记结论或写记录'}</span></div>`)+
+      `<div class="rec-foot"><button class="btn mini" data-edit-row>编辑本条</button></div>`;
     item.textarea=null;
+    item.recCell.querySelector('[data-edit-row]').onclick=()=>{
+      item.editing=true; renderRecord(item);
+      const ta=item.recCell.querySelector('textarea'); if(ta) ta.focus();
+    };
     return;
   }
-  item.recCell.innerHTML=chipsHtml(st)+`<div class="rec-edit"><textarea spellcheck="false" placeholder="核对结论、问题描述、整改措施…（支持 Markdown）"></textarea>
-    <div class="rec-actions"><button class="btn" data-save>保存本条</button><span class="state"></span></div></div>`;
+  item.recCell.innerHTML=chipsHtml(st,false)+`<div class="rec-edit"><textarea spellcheck="false" placeholder="核对结论、问题描述、整改措施…（支持 Markdown）"></textarea>
+    <div class="rec-actions"><button class="btn primary" data-done>完成</button><button class="btn" data-cancel>取消</button><span class="state"></span></div></div>`;
   const ta=item.recCell.querySelector('textarea');
   ta.value=rec; item.textarea=ta;
   const stateEl=item.recCell.querySelector('.state');
   ta.addEventListener('input',()=>{
     const dirty=ta.value.trim()!==item.saved.trim();
     stateEl.textContent=dirty?'未保存':'';
-    stateEl.className='state'+(dirty?'':' ok');
+    stateEl.className='state'+(dirty?' ok':'');
     syncChips(item.recCell,statusOf(ta.value));
-    updateDirty();
   });
-  item.recCell.querySelector('[data-save]').onclick=()=>saveItem(item);
-  updateDirty();
-}
-function updateDirty(){
-  const n=S.items.filter(x=>x.textarea&&x.textarea.value.trim()!==x.saved.trim()).length;
-  $('#saveAll').disabled=n===0;
-  $('#saveAll').textContent=n?'全部保存（'+n+'）':'全部保存';
+  const finish=async()=>{
+    const text=ta.value.trim();
+    if(text===item.saved.trim()){ item.editing=false; renderRecord(item); return; }
+    stateEl.textContent='保存中…'; stateEl.className='state';
+    try{
+      item.saved=text; item.entry.record=text;
+      await writeRecords();
+      item.editing=false; renderRecord(item); updateProgress(); applyFilter();
+      toast('已写入 核对记录.md');
+    }catch(e){ stateEl.textContent='保存失败：'+e.message; stateEl.className='state err'; }
+  };
+  item.finish=finish;
+  item.recCell.querySelector('[data-done]').onclick=finish;
+  item.recCell.querySelector('[data-cancel]').onclick=()=>{ item.editing=false; renderRecord(item); };
 }
 function updateProgress(){
   const total=S.chapter?S.chapter.entries.length:0;
@@ -771,42 +787,16 @@ async function writeRecords(){
   const w=await fh.createWritable();
   await w.write(text); await w.close();
 }
-async function saveItem(item){
-  if(!item.textarea) return;
-  const text=item.textarea.value,stateEl=item.recCell.querySelector('.state');
-  stateEl.textContent='保存中…'; stateEl.className='state';
-  try{
-    item.saved=text.trim(); item.entry.record=item.saved;
-    await writeRecords();
-    stateEl.textContent='已保存 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
-    stateEl.className='state ok';
-    updateProgress(); updateDirty(); toast('已写入 核对记录.md');
-  }catch(e){ stateEl.textContent='保存失败：'+e.message; stateEl.className='state err'; }
+function setStatus(item,st){
+  // 结论只能在「编辑本条」打开后修改；未编辑时按钮是 disabled，不会走到这里。
+  if(!item.editing||!item.textarea) return;
+  const t=withStatus(item.textarea.value,st);
+  if(t===item.textarea.value) return;
+  item.textarea.value=t; item.textarea.dispatchEvent(new Event('input'));
 }
-async function saveAll(){
-  const items=S.items.filter(x=>x.textarea&&x.textarea.value.trim()!==x.saved.trim());
-  if(!items.length) return;
-  try{
-    for(const it of items){ it.saved=it.textarea.value.trim(); it.entry.record=it.saved; }
-    await writeRecords();
-    for(const it of items) renderRecord(it);
-    updateProgress(); updateDirty(); applyFilter(); toast('已写入 '+items.length+' 条到 核对记录.md');
-  }catch(e){ toast('保存失败：'+e.message); }
-}
-async function setStatus(item,st){
-  if(S.edit&&item.textarea){
-    const t=withStatus(item.textarea.value,st);
-    if(t===item.textarea.value) return;
-    item.textarea.value=t; item.textarea.dispatchEvent(new Event('input')); return;
-  }
-  const text=withStatus(item.saved,st);
-  if(text===(item.saved||'').trim()) return;
-  try{
-    item.saved=text; item.entry.record=text;
-    await writeRecords();
-    renderRecord(item); updateProgress(); applyFilter();
-    toast('已标记「'+st+'」· 写入 核对记录.md');
-  }catch(e){ toast('保存失败：'+e.message); }
+async function saveEditing(){
+  const items=S.items.filter(x=>x.editing&&x.finish&&x.textarea&&x.textarea.value.trim()!==x.saved.trim());
+  for(const it of items) await it.finish();
 }
 async function loadImages(cell,imgs,page){
   if(cell.dataset.loaded) return;
@@ -825,7 +815,7 @@ async function loadImages(cell,imgs,page){
     }
   }
 }
-async function openChapter(dir,focusId){
+async function openChapter(dir,focusId,nav='push'){
   showLoading(true);
   let c;
   try{
@@ -836,12 +826,11 @@ async function openChapter(dir,focusId){
   }finally{ showLoading(false); }
   if(!c||!c.entries) return;
   for(const u of S.urls) URL.revokeObjectURL(u); S.urls=[];
-  S.chapter=c; S.items=[]; S.byId={}; S.edit=false; S.query=''; S.status='';
+  S.chapter=c; S.items=[]; S.byId={}; S.query=''; S.status='';
   $('#appHome').classList.add('hidden'); $('#results').classList.add('hidden');
   $('#appChapter').classList.remove('hidden');
   document.title=c.num+' '+c.title+' · '+S.std;
   $('#title').textContent=c.num+' '+c.title;
-  $('#editBtn').textContent='开启编辑'; $('#editBtn').classList.remove('on');
   $('#imgBtn').textContent='展开全部图'; $('#imgBtn').classList.remove('on');
   $('#search').value=''; $('#stFilter').value='';
   $('#gridhead').children[1].textContent=c.appendix?'说明（附录无）':'条文说明';
@@ -869,14 +858,19 @@ async function openChapter(dir,focusId){
       `<div class="cell"><div class="cellbody">${cellHead(e,true)}${noteHtml}</div></div>`+
       `<div class="cell rec" data-rec><div class="cellbody"></div></div>`;
     rows.appendChild(row);
-    const item={entry:e,row,recCell:row.querySelector('[data-rec]>.cellbody'),textarea:null,saved:e.record||''};
+    const item={entry:e,row,recCell:row.querySelector('[data-rec]>.cellbody'),textarea:null,editing:false,saved:e.record||'',finish:null};
     S.items.push(item); S.byId[e.id]=item; renderRecord(item);
   }
   const i=S.chapters.findIndex(x=>x.dir===dir);
   $('#prev').disabled=i<=0; $('#next').disabled=i<0||i>=S.chapters.length-1;
-  $('#prev').onclick=()=>i>0&&openChapter(S.chapters[i-1].dir);
-  $('#next').onclick=()=>i>=0&&i<S.chapters.length-1&&openChapter(S.chapters[i+1].dir);
-  $('#back').onclick=()=>renderHome();
+  $('#prev').onclick=()=>i>0&&openChapter(S.chapters[i-1].dir,null,'replace');
+  $('#next').onclick=()=>i>=0&&i<S.chapters.length-1&&openChapter(S.chapters[i+1].dir,null,'replace');
+  $('#back').onclick=()=>{
+    if(history.state&&history.state.v==='chapter') history.back();
+    else { pushHomeState(); renderHome(); }
+  };
+  if(nav==='push') pushChapterState(dir);
+  else if(nav==='replace') replaceChapterState(dir);
   updateProgress();
   if(focusId) setTimeout(()=>{
     const el=document.getElementById('r-'+focusId);
@@ -903,7 +897,7 @@ document.addEventListener('keydown',ev=>{
     ev.preventDefault(); $('#q').focus();
   }
   if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='s'&&!$('#appChapter').classList.contains('hidden')){
-    ev.preventDefault(); if(S.edit) saveAll();
+    ev.preventDefault(); saveEditing();
   }
 });
 $('#rows').addEventListener('click',async ev=>{
@@ -927,20 +921,10 @@ $('#rows').addEventListener('click',async ev=>{
     return;
   }
   const no=ev.target.closest('.no');
-  if(no){ history.replaceState(null,'','#r-'+no.closest('.row').dataset.id); }
+  if(no){ history.replaceState(history.state||{v:'home'},'','#r-'+no.closest('.row').dataset.id); }
 });
 $('#search').addEventListener('input',ev=>{ S.query=ev.target.value; applyFilter(); });
 $('#stFilter').addEventListener('change',ev=>{ S.status=ev.target.value; applyFilter(); });
-$('#editBtn').onclick=()=>{
-  if(S.edit&&$('#saveAll').disabled===false){
-    if(!confirm('有未保存的修改，退出编辑将丢弃这些修改。是否继续？')) return;
-  }
-  S.edit=!S.edit;
-  $('#editBtn').classList.toggle('on',S.edit);
-  $('#editBtn').textContent=S.edit?'退出编辑':'开启编辑';
-  for(const it of S.items){ if(!S.edit) it.textarea=null; renderRecord(it); }
-  updateDirty();
-};
 $('#imgBtn').onclick=()=>{
   const btns=Array.from(document.querySelectorAll('[data-toggle-img]'));
   const open=!$('#imgBtn').classList.contains('on');
@@ -948,8 +932,23 @@ $('#imgBtn').onclick=()=>{
   $('#imgBtn').classList.toggle('on',open);
   $('#imgBtn').textContent=open?'收起全部图':'展开全部图';
 };
-$('#saveAll').onclick=saveAll;
+/* ===================== 浏览器前进 / 后退 ===================== */
+function pushChapterState(dir){
+  history.pushState({v:'chapter',dir},'', '#chapter/'+encodeURIComponent(dir));
+}
+function replaceChapterState(dir){
+  history.replaceState({v:'chapter',dir},'', '#chapter/'+encodeURIComponent(dir));
+}
+function pushHomeState(){
+  history.replaceState({v:'home'},'', location.pathname+location.search);
+}
+window.addEventListener('popstate',ev=>{
+  const s=ev.state||{};
+  if(s.v==='chapter'&&s.dir) openChapter(s.dir,null,'none');
+  else renderHome();
+});
 
+pushHomeState();
 renderHome();
 if(typeof window.showDirectoryPicker!=='function'){
   $('#pickBtn').disabled=true;
