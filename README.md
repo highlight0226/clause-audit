@@ -60,9 +60,11 @@ clause-audit/
 
 为什么必须选目录而不是单个 md：`showOpenFilePicker()` 只授权选中的那一个文件，页面读不到同目录的正文和截图，也无法写回 `核对记录.md`，进入章节必然二次授权。选一次目录后，目录页仍只读汇总 md 秒开，进章节零弹窗。
 
-## GitHub 仓库
+## GitHub 仓库与在线演示
 
-<https://github.com/highlight0226/clause-audit>（私有仓库，默认分支 `main`）。
+仓库：<https://github.com/highlight0226/clause-audit>（公开，默认分支 `main`）。
+
+在线演示：<https://highlight0226.github.io/clause-audit/>（GitHub Pages，纯静态）。打开后点「选择标准目录」选中本机的标准文件夹即可核对；标准文件只在浏览器本地读写，不会上传到网站。需 Chrome / Edge。
 
 本机直接 `git push` 到 github.com 会触发网络重置，推送请走 API 脚本（只访问 `api.github.com`）：
 
