@@ -170,7 +170,9 @@ async function main() {
   // 1) 远端 ref：404 视为空仓库，首次推送时直接创建分支
   const refRes = api('GET', `/repos/${repo}/git/ref/heads/${branch}`);
   if (refRes.net) fail(2, `✗ 读取远端 ${branch} 时连接被重置（${refRes.code}）。已中止。`);
-  const emptyRepo = refRes.status === 404;
+  // 空仓库的 ref 查询返回 409 "Git Repository is empty."，不是 404。
+  const emptyRepo = refRes.status === 404 ||
+    (refRes.status === 409 && /empty/i.test(JSON.stringify(refRes.data || {})));
   if (!emptyRepo && refRes.status !== 200) fail(2, `✗ 读取远端 ${branch} 失败：HTTP ${refRes.status}`);
   let remoteSha = emptyRepo ? null : refRes.data.object.sha;
   if (emptyRepo) console.log(`远端 ${branch} 不存在（空仓库），将创建初始分支`);
