@@ -60,6 +60,20 @@ clause-audit/
 
 为什么必须选目录而不是单个 md：`showOpenFilePicker()` 只授权选中的那一个文件，页面读不到同目录的正文和截图，也无法写回 `核对记录.md`，进入章节必然二次授权。选一次目录后，目录页仍只读汇总 md 秒开，进章节零弹窗。
 
+## GitHub 仓库
+
+<https://github.com/highlight0226/clause-audit>（私有仓库，默认分支 `main`）。
+
+本机直接 `git push` 到 github.com 会触发网络重置，推送请走 API 脚本（只访问 `api.github.com`）：
+
+```bash
+node tools/push_via_api.mjs --probe      # 先探连通
+node tools/push_via_api.mjs --dry-run    # 看待推送提交，不写远端
+node tools/push_via_api.mjs              # 正式推送
+```
+
+凭证取自环境变量 `GITHUB_TOKEN`，或 `git credential fill` 中保存的 token。脚本用 Git Data API 逐提交重建，保证本地与远端 SHA 一致；遇到网络重置立即中止，不会改用 `git push`。
+
 ## 记录格式
 
 ```markdown
