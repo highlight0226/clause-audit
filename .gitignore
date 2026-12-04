@@ -1,0 +1,18 @@
+# Python 运行产物
+__pycache__/
+*.py[cod]
+
+# 拆解临时文件与中间产物
+.tmp/
+*.tmp
+
+# 旧版配置（当前架构不使用）
+config.json
+
+# 旧版上传会话目录
+.sessions/
+
+# 操作系统杂项
+.DS_Store
+Thumbs.db
+Desktop.ini
