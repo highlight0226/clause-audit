@@ -175,8 +175,18 @@ async function main() {
     (refRes.status === 409 && /empty/i.test(JSON.stringify(refRes.data || {})));
   if (!emptyRepo && refRes.status !== 200) fail(2, `✗ 读取远端 ${branch} 失败：HTTP ${refRes.status}`);
   let remoteSha = emptyRepo ? null : refRes.data.object.sha;
-  if (emptyRepo) console.log(`远端 ${branch} 不存在（空仓库），将创建初始分支`);
-  else {
+  let bootstrapped = false;
+  if (emptyRepo) {
+    console.log('空仓库：Git Data API 写入会 409，先用 Contents API 建立初始分支…');
+    const boot = api('PUT', `/repos/${repo}/contents/.gitkeep`,
+      { message: 'bootstrap empty repository', content: Buffer.from('').toString('base64'), branch });
+    if (boot.net) fail(2, `✗ 引导空仓库时连接被重置（${boot.code}），已中止。`);
+    if (boot.status !== 200 && boot.status !== 201) {
+      fail(2, `✗ 引导空仓库失败：HTTP ${boot.status} ${JSON.stringify(boot.data).slice(0, 200)}`);
+    }
+    bootstrapped = true;
+    console.log('✓ 初始分支已建立，继续构建提交');
+  } else {
     console.log(`远端 ${branch} ${remoteSha.slice(0, 7)}`);
     if (remoteSha === localHead) {
       console.log('✓ 已是最新，无需推送');
@@ -260,7 +270,10 @@ async function main() {
 
   // 5) 更新/创建分支 ref
   let upd;
-  if (emptyRepo) {
+  if (emptyRepo && bootstrapped) {
+    // 引导提交已建立 ref，用 force 覆盖为本地根提交（保证 SHA 与本地一致）
+    upd = api('PATCH', `/repos/${repo}/git/refs/heads/${branch}`, { sha: tipSha, force: true });
+  } else if (emptyRepo) {
     upd = api('POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: tipSha });
   } else {
     upd = api('PATCH', `/repos/${repo}/git/refs/heads/${branch}`, { sha: tipSha, force: has('--force') });
