@@ -144,8 +144,9 @@ def main():
         for c in json.load(open(args.crops, encoding='utf-8')):
             crops[c['num']] = c['files']
 
-    imgdir = args.imgdir or ('条文截图' if args.kind == 'body' else '条文说明')
     mdname = args.file or ('正文条目.md' if args.kind == 'body' else '条文说明.md')
+    # 截图目录与编号 md 一一对应：1-正文条目.md → 1-正文条目_图片/
+    imgdir = args.imgdir or (os.path.splitext(os.path.basename(mdname))[0] + '_图片')
 
     by_ch = {}
     for e in entries:

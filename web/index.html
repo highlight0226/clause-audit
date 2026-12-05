@@ -712,11 +712,12 @@ function applyManifest(meta){
   S.meta=meta; S.searchRows=null;
   S.annotationsFile=meta.annotationsFile||'annotations.md';
   S.chapters=(meta.chapters||[]).map(c=>{
-    const cols=(c.columns||[]).slice().sort((a,b)=>Number(a.num)-Number(b.num));
+    const cols=(c.columns||[]).slice().sort((a,b)=>Number(a.num)-Number(b.num))
+      .map(col=>({...col, imageDir:col.imageDir||(col.file?String(col.file).replace(/\.md$/i,'')+'_图片/':'')}));
     return {
       dir:c.dir, num:String(c.num||''), title:nice(c.title||c.dir),
       entriesCount:Number(c.entries||0), notesCount:Number(c.notes||0), imagesCount:Number(c.images||0),
-      columns:cols, record:c.record||'0-审核记录.md', imageDir:c.imageDir||'条文截图/',
+      columns:cols, record:c.record||'0-审核记录.md', imageDir:c.imageDir||'1-正文条目_图片/',
       // 附录整表：manifest 显式声明优先，否则按「单栏 + ## 级标题」判定，不再靠栏名猜。
       appendix:c.appendix!=null?!!c.appendix:(cols.length===1&&cols[0].heading==='##'),
       handle:null, entries:null, sections:[], meta:[], recordHeader:'', marks:[], checks:[], imgOverrides:{}
@@ -1216,7 +1217,7 @@ function hasUnsavedEdits(){
 }
 /* ---------- 图片校对：上传 / 替换 / 删除（记入 check.md 的 images[]） ----------
  * 规则：校对期间的新图先暂存「校对图片/」，编号 md 与原始截图都不改；
- *      校正「接受」时才把图迁入该栏的正式截图目录（条文截图/、条文说明/ 等）并改写链接。
+ *      校正「接受」时才把图迁入该栏的正式截图目录（columns[].imageDir，如 1-正文条目_图片/）并改写链接。
  *      某栏一旦有图片覆盖，显示就以覆盖列表为准（空列表 = 删光）。
  */
 let IMGJOB=null;                       // {id,col,index|null}
@@ -1272,17 +1273,24 @@ async function sameBlob(a,b){
   }catch(e){ return false; }
 }
 // 该栏图片应该放回哪个目录：优先本条已有的截图目录，其次本章该栏第一张图的目录
-function imgDirFor(colNum,d){
+// 该栏的正式截图目录。优先 manifest 的 columns[].imageDir（形如 1-正文条目_图片/），
+// 缺省时按该栏 md 文件名推 <主干>_图片，再退到已有图所在目录，最后章级 imageDir。
+// 注意：目录必须按栏区分——章级只有一个 imageDir 时，第二栏的新图会落到第一栏目录里。
+function imgDirFor(col,d){
+  const clean=v=>String(v||'').replace(/^\/+|\/+$/g,'');
+  const num=String(col&&col.num!=null?col.num:col);
+  const c=((S.chapter&&S.chapter.columns)||[]).find(x=>String(x.num)===num);
+  if(c&&c.imageDir) return clean(c.imageDir);
+  if(c&&c.file) return clean(String(c.file).replace(/\.md$/i,''))+'_图片';
   const pick=imgs=>((imgs||[]).find(x=>x.path&&!String(x.path).startsWith(PROOF_IMG_DIR+'/')));
   const own=pick(d&&d.images);
   if(own) return String(own.path).split('/').slice(0,-1).join('/');
-  const wanted=String(colNum);
   for(const e of (S.chapter&&S.chapter.entries)||[]){
-    const c=(e.cols||{})[wanted];
-    const im=pick(c&&c.images);
+    const cc=(e.cols||{})[num];
+    const im=pick(cc&&cc.images);
     if(im) return String(im.path).split('/').slice(0,-1).join('/');
   }
-  return String((S.chapter&&S.chapter.imageDir)||'条文截图').replace(/\/+$/,'');
+  return clean((S.chapter&&S.chapter.imageDir)||'1-正文条目_图片');
 }
 async function dropProofFile(name){
   try{
@@ -1291,7 +1299,7 @@ async function dropProofFile(name){
     await dir.removeEntry(name);
   }catch(e){}
 }
-// 接受时把暂存在 校对图片/ 的图迁到正式截图目录（如 条文截图/），链接随之改指。
+// 接受时把暂存在 校对图片/ 的图迁到该栏的正式截图目录（如 1-正文条目_图片/），链接随之改指。
 // 目标目录里已有同名文件：内容相同则问用户是否复用；不同或不要则返回 conflict 要求换名。
 async function promoteProofImage(item,newStem,dirRel){
   const src=String(item.path||'');
@@ -1642,7 +1650,7 @@ function renderFix(){
       '</div><div class="rw-act">'+actBtns('text','')+'</div></div>';
   }
   // 接受后图片落到哪个目录：跟随该栏已有的截图目录
-  const targetDir=imgDirFor(col.num,st.d);
+  const targetDir=imgDirFor(col,st.d);
   const row=(x,kind)=>{
     const name=x.name||x.path;
     const [stem,ext]=splitName(name);
@@ -1738,13 +1746,13 @@ async function doFix(kind,accept,path){
       const isAdd=kind==='img-add';
       let item=(isAdd?st.adds:st.dels).find(x=>x.path===path);
       if(!item) return false;
-      // 接受「新增/替换」时：按用户填的名字迁进正式截图目录（条文截图/ 等），并清掉暂存文件
+      // 接受「新增/替换」时：按用户填的名字迁进该栏的正式截图目录，并清掉暂存文件
       let srcToDrop=null;
       if(isAdd&&accept){
         const typed=(FIX.names&&FIX.names[path]);
         const stem=splitName(item.name||item.path)[0];
         const moved=await promoteProofImage(item,
-          (typed!=null&&typed.trim())?typed.trim():stem, imgDirFor(col.num,d));
+          (typed!=null&&typed.trim())?typed.trim():stem, imgDirFor(col,d));
         if(moved&&moved.conflict){ flagNameInput(path,moved.conflict); return false; }
         srcToDrop=moved&&moved.srcToDrop;
         item={name:moved.name,path:moved.path};

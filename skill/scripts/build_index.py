@@ -34,6 +34,8 @@ CH_DIR = re.compile(r'^(\d{2})_(.+)$')
 COL_FILE = re.compile(r'^(\d+)-(.+)\.md$')
 HEAD3 = re.compile(r'(?m)^###\s+')
 HEAD2 = re.compile(r'(?m)^##\s+')
+LINK_RE = re.compile(r'\]\(([^)]+)/([^)/]+\.(?:png|jpg|jpeg))\)', re.I)
+PROOF_DIR = '校对图片'          # 校对暂存区，不算正式截图目录
 
 
 def read_text(path):
@@ -45,17 +47,32 @@ def count_images(cdir):
     n = 0
     for name in sorted(os.listdir(cdir)):
         p = os.path.join(cdir, name)
-        if os.path.isdir(p) and not name.startswith('.'):
+        # 校对图片/ 是暂存区，接受后会迁走，不计入正式截图数
+        if os.path.isdir(p) and not name.startswith('.') and name != PROOF_DIR:
             n += len([f for f in os.listdir(p) if f.lower().endswith(IMG_EXT)])
     return n
 
 
-def pick_image_dir(cdir):
-    if os.path.isdir(os.path.join(cdir, '条文截图')):
-        return '条文截图/'
+def pick_image_dir(cdir, fname=''):
+    """该栏的截图目录。
+
+    优先新约定 <md 主干>_图片（如 1-正文条目_图片），其次按该栏 md 里图片链接的
+    实际前缀推断（兼容 条文截图/、条文说明/ 这类旧命名），最后退回章内第一个有图的目录。
+    按栏返回，不能只返回一个——多栏时各栏的图必须分开存放。
+    """
+    if fname:
+        want = os.path.splitext(fname)[0] + '_图片'
+        if os.path.isdir(os.path.join(cdir, want)):
+            return want + '/'
+        text = read_text(os.path.join(cdir, fname))
+        for m in LINK_RE.finditer(text):
+            pre = m.group(1)
+            if pre and pre != PROOF_DIR and not pre.startswith(PROOF_DIR + '/'):
+                if os.path.isdir(os.path.join(cdir, pre)):
+                    return pre + '/'
     for name in sorted(os.listdir(cdir)):
         p = os.path.join(cdir, name)
-        if os.path.isdir(p) and not name.startswith('.'):
+        if os.path.isdir(p) and not name.startswith('.') and name != PROOF_DIR:
             if any(f.lower().endswith(IMG_EXT) for f in os.listdir(p)):
                 return name + '/'
     return ''
@@ -80,9 +97,11 @@ def scan_columns(cdir, explicit, record_file):
             num = int(parts[0])
             fname, title = parts[1], parts[2]
             heading = parts[3] if len(parts) > 3 else ''
+            imgdir = parts[4] if len(parts) > 4 else ''
             if not heading:
                 heading = guess_heading(read_text(os.path.join(cdir, fname)))
-            cols.append({'num': num, 'file': fname, 'title': title, 'heading': heading})
+            cols.append({'num': num, 'file': fname, 'title': title,
+                         'heading': heading, 'imageDir': imgdir})
     else:
         found = []
         for name in os.listdir(cdir):
@@ -94,8 +113,13 @@ def scan_columns(cdir, explicit, record_file):
             cols.append({
                 'num': num, 'file': fname, 'title': raw.replace('_', ' '),
                 'heading': guess_heading(read_text(os.path.join(cdir, fname))),
+                'imageDir': '',
             })
     cols.sort(key=lambda x: x['num'])
+    # 图片目录按栏推断：没显式给出的，用 <md 主干>_图片 或该栏 md 里链接的实际前缀
+    for col in cols:
+        if not col.get('imageDir'):
+            col['imageDir'] = pick_image_dir(cdir, col['file'])
     if not record_file:
         for name in sorted(os.listdir(cdir)):
             m = COL_FILE.match(name)
@@ -130,7 +154,7 @@ def chapter_info(cdir, explicit, record_file, annotations_file):
         'notes': notes,
         'images': count_images(cdir),
         'record': record,
-        'imageDir': pick_image_dir(cdir),
+        'imageDir': (cols[0]['imageDir'] if cols else pick_image_dir(cdir)),
         'columns': cols,
     }
 

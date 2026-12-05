@@ -8,7 +8,7 @@ crop.py —— 按条款锚点裁图（一条一图，跨页拆 _p1/_p2）
   --out     输出目录
 
 用法：
-  python crop.py --lines work/lines.json --pages work/pages --out out/13_消防与安全/条文截图 \
+  python crop.py --lines work/lines.json --pages work/pages --out out/13_消防与安全/1-正文条目_图片 \
                  --kind body --from 45 --to 50
 
 关键点：
