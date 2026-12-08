@@ -38,6 +38,26 @@
 python clause-audit/skill/scripts/migrate_imgdir.py --root 标准文件与拆解/拆解/GB50174-2017 --dry-run
 ```
 
+### 多级编号与章级差异
+
+`probe.py` / `build_md.py` 支持 `--min-level 2 --max-level 4`（默认 `3 3`，既有标准行为不变）。有子级的编号降为分组标题，只有叶子编号成为核对条目；正则由 `skill/scripts/clause_num.py` 共享，避免两处写死不同级数。
+
+若两章正文逐条对应、只是章号不同（如 GB/T 36448 的 6 章要求与 7 章试验：`6.2.2.1` ↔ `7.2.2.1`），可在拆解阶段直接并成一个章目录、做成多栏：`build_md.py --map-chapter 7:6 --chapter-name "要求与试验方法" --file 2-试验.md --imgdir 2-试验_图片`。两次生成都要给同一个 `--chapter-name`，只在第一栏带 `--record`；`build_index.py` 会自动扫出两栏，前端无需改动。
+
+条目号也可以不是数字：`build_md.py --plain-ids` 会把 `### abc 标题`、`### GB50016-2014 建筑设计防火规范` 这类 token 当条目号，不做数字叶子归约；没有 `# 章号 章名` 时再用 `--chapter-num 5` 指定章目录号。显示、校对、审核记录本来就支持任意不带空格的 ID。详见 [`skill/SKILL.md`](skill/SKILL.md)。
+
+汇总 md 可用 `--chapter-opt` 为不同章节设置栏数与显示方式：
+
+```bash
+python clause-audit/skill/scripts/build_index.py --root 拆解/GBT36448-2018 \
+  --id GBT36448-2018 --title "集装箱..." \
+  --chapter-opt 6:cols=1,display=items --chapter-opt 7:cols=1,2,display=items
+```
+
+`display=whole` 表示该章按整体显示（附录常用），`display=items` 表示拆分成条目，`display=refs` 表示**引用标准章**（该章不是必须的）。引用标准章按每条引用标准分条目，条目编号写不带空格的标准号，例如 `### GB50016-2014 建筑设计防火规范`；审核记录仍是普通的逐条结论，不提供目录跳转。
+
+出现四级以上编号时汇总 md 会写 `maxLevel`，目录页对应章节出现「条款树」按钮：点击后才按需加载该章条款，树内可逐级折叠；点击叶子条款号跳到该条，点击节号跳到本节第一条（自动展开祖先节）；三级标准不显示该按钮。
+
 ## 从 PDF 拆解一本新标准
 
 完整流程见 [`skill/SKILL.md`](skill/SKILL.md)：六步流水线（取结构 → 聚合行与锚点 → 裁图 → 生成 md → 生成汇总 md → 自检）。

@@ -175,7 +175,7 @@ def main():
     total_err = total_warn = 0
     for name in sorted(os.listdir(args.root)):
         cdir = os.path.join(args.root, name)
-        if not os.path.isdir(cdir) or not re.match(r'^\d{2}_', name):
+        if not os.path.isdir(cdir) or not re.match(r'^\d{2}(?:\.\d{2})?_', name):
             continue
         errs, warns = check_chapter(cdir)
         total_err += len(errs)

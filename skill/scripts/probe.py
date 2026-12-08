@@ -17,6 +17,9 @@ import json
 import re
 import sys
 
+from clause_num import (DEFAULT_MIN_LEVEL, DEFAULT_MAX_LEVEL, clause_re,
+                        norm_num, level_of, leaves, is_prefix)
+
 # 页面中正文区域的横向范围，超出视为页边注/图注
 X_TEXT_MIN, X_TEXT_MAX = 36.0, 372.0
 # 行聚合容差：同一行的 run 的 y 相差不超过该值
@@ -24,7 +27,8 @@ ROW_TOL = 3.0
 # 条款号 run 的起始 x 上限（再靠右就不是段首编号了）
 ANCHOR_X_MAX = 115.0
 
-CLAUSE = re.compile(r'^(\d{1,2}\.\d{1,2}\.\d{1,2})(?![\d.])')
+# 条款号级数由参数决定；默认 3-3 级，与既有标准完全一致。
+CLAUSE = clause_re(DEFAULT_MIN_LEVEL, DEFAULT_MAX_LEVEL)
 CHAPTER = re.compile(r'^(\d{1,2})\s+([\u4e00-\u9fff].{0,20})$')
 
 
@@ -38,10 +42,6 @@ def parse_range(s):
     return (int(s), int(s))
 
 
-def norm_num(t):
-    """OCR 常把编号里的 0 认成 O/o，统一回来"""
-    t = t.replace('．', '.').replace(' ', '')
-    return re.sub(r'[Oo]', '0', t)
 
 
 def load_rows(structure):
@@ -124,6 +124,11 @@ def find_anchors(rows, body_pages, note_pages):
             if x > ANCHOR_X_MAX:
                 continue
             m = CLAUSE.match(norm_num(text))
+            if not m:
+                # 编号后紧跟数字正文时（如「6.3.2 01234567」），norm_num 去空格
+                # 会拼成 6.3.201234567 被尾部断言拒绝。按空白截断后重试。
+                head = re.split(r'\s+', text.strip(), maxsplit=1)[0]
+                m = CLAUSE.match(norm_num(head))
             if m:
                 out.append({'num': m.group(1), 'page': page, 'y': y, 'x': x, 'kind': kind})
     return out
@@ -142,6 +147,7 @@ def dedupe(anchors):
 
 
 def main():
+    global CLAUSE, ROW_TOL
     ap = argparse.ArgumentParser()
     ap.add_argument('--structure', required=True)
     ap.add_argument('--out', required=True)
@@ -149,7 +155,19 @@ def main():
     ap.add_argument('--note-pages', default='')
     ap.add_argument('--expect', help='条款号清单（每行一个），用于核对漏抓')
     ap.add_argument('--report', default='')
+    ap.add_argument('--row-tol', type=float, default=ROW_TOL,
+                    help='同一行的 y 容差（默认 3pt；编号点号偏低的 PDF 可用 7–8）')
+    ap.add_argument('--patch', default='', metavar='FILE',
+                    help='人工补锚点：每行「页序<TAB>y<TAB>x<TAB>条款号」（页序 0 基）')
+    ap.add_argument('--min-level', type=int, default=DEFAULT_MIN_LEVEL,
+                    help='条款号最少级数（默认 3）')
+    ap.add_argument('--max-level', type=int, default=DEFAULT_MAX_LEVEL,
+                    help='条款号最多级数（默认 3；多级标准如 GB/T 36448 用 4）')
     args = ap.parse_args()
+    if args.min_level < 2 or args.max_level < args.min_level or args.max_level > 9:
+        print('错误：级数范围不合法，需满足 2 ≤ min ≤ max ≤ 9')
+        return 2
+    ROW_TOL = args.row_tol
 
     with open(args.structure, encoding='utf-8') as f:
         structure = json.load(f)
@@ -157,7 +175,37 @@ def main():
     rows = load_rows(structure)
     body = parse_range(args.body_pages)
     note = parse_range(args.note_pages)
+
+    # 条款号级数由参数决定（全局 CLAUSE 在 main 里重建一次）
+    CLAUSE = clause_re(args.min_level, args.max_level)
+
     anchors = dedupe(find_anchors(rows, body, note))
+    if args.patch:
+        for ln in open(args.patch, encoding='utf-8'):
+            if not ln.strip() or ln.startswith('#'):
+                continue
+            parts = ln.rstrip('\n').split('\t')
+            if len(parts) < 4:
+                continue
+            pg, y, x, num = int(parts[0]), float(parts[1]), float(parts[2]), parts[3].strip()
+            anchors.append({'num': num, 'page': pg, 'y': y, 'x': x, 'kind': 'body'})
+            print('补丁锚点：%s p%d y%.0f' % (num, pg + 1, y))
+    # 叶子归约：有子级的编号是分组标题，不是可核对的条目。
+    # 按 kind 分别处理：正文 6.2 与说明 6.2 互不影响。
+    demoted = 0
+    if args.min_level < args.max_level:
+        kept = []
+        for kind in ('body', 'note'):
+            grp = [a for a in anchors if a['kind'] == kind]
+            keep_nums = set(leaves([a['num'] for a in grp]))
+            for a in grp:
+                if a['num'] in keep_nums:
+                    kept.append(a)
+                else:
+                    demoted += 1
+        kept.sort(key=lambda a: (a['page'], a['y']))
+        anchors = kept
+
     chapters = find_chapters(rows, *(body if body[0] else (None, None)))
 
     data = {
@@ -174,6 +222,9 @@ def main():
              '- 条款锚点：%d 个（正文 %d / 说明 %d）' % (
                  len(anchors), sum(1 for a in anchors if a['kind'] == 'body'),
                  sum(1 for a in anchors if a['kind'] == 'note')),
+             '- 条款号级数：%d–%d 级%s' % (
+                 args.min_level, args.max_level,
+                 ('，归约掉 %d 个父级编号' % demoted) if demoted else ''),
              '- 章标题：%d 个' % len(chapters), '']
 
     if chapters:
@@ -185,8 +236,8 @@ def main():
 
     miss = []
     if args.expect:
-        expect = [x.strip() for x in open(args.expect, encoding='utf-8') if x.strip()]
-        got = {a['num'] for a in anchors}
+        expect = [norm_num(x.strip()) for x in open(args.expect, encoding='utf-8') if x.strip()]
+        got = {norm_num(a['num']) for a in anchors}
         miss = [x for x in expect if x not in got]
         extra = sorted(got - set(expect))
         lines += ['## 覆盖率', '',

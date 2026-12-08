@@ -29,6 +29,14 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
 2. **文档中的章节范围**：正文与说明各自的 PDF 页码区间（`--body-pages` / `--note-pages`），以及是否有附录、附录在第几页。页码从 structure 的页序算起，页面图编号 = 页序 + 1。
 3. **预设几个栏目**：默认样板是 `1-正文条目` + `2-条文说明` + `0-审核记录`（3 栏）。按标准实际内容确认是否需要更多栏（如 `3-对照表`、`3-附录`），或更少（只有正文 + 审核记录，2 栏）。
 4. **如何生成和排列**：每栏给出编号、文件名、栏标题、条目标题级别（`###` 普通栏 / `##` 附录整表栏）、图片目录名。规则固定：编号 1…N 的栏按编号从左到右显示且只读；0 号栏固定最右，是唯一可编辑的审核记录；`annotations.md` 不参与编号，只做文字标注。
+5. **正文文字来源**：先探测 PDF 文字层是否可用（取一条中文正文，`NFKC` 归一化后若中文字符占比 <20% 或出现整片乱码，判定不可用）。**发现不可用时必须停下来询问用户**，不要自行决定：
+
+   - 方案 A：填入公开电子版文字作「参考文字」（`fill_reftext.py`），改正明显 OCR 错字，明确标注「以截图为准」；
+   - 方案 B：保持纯截图骨架，不填文字，核对时逐图看原文；
+   - 方案 C：换一个文字层可读的源文件（官方可复制文本、其他渠道 PDF）；
+   - 方案 D：装 OCR 引擎（PaddleOCR/Tesseract）从截图识别后再人工校对。
+
+   用户选定后再继续。选定 A 时，把参考文字单独存成 `work/public_text.json`（编号→正文），用 `fill_reftext.py --root ... --text ...` 填入；只填第一栏（要求），第二栏因编号对齐但内容是测试/说明，填同一份文字会误导。
 
 确认时用这样的表格向用户复述并征得同意：
 
@@ -75,9 +83,12 @@ python clause-audit/skill/scripts/probe.py --structure work/doc.json --out work/
     --body-pages 10-58 --note-pages 63-115 --expect work/clauses.txt --report work/probe-report.md
 ```
 
+四级编号标准（如 GB/T 36448-2018）加 `--min-level 2 --max-level 4`；默认 `3 3` 级，GB 50174 行为不变。
+
 - 同一页内 y 相差 ≤3pt 的 run 合并成一行；
-- 行首 x ≤115 且匹配 `\d+.\d+.\d+` 即条款锚点（先归一化：去空格、`O/o`→`0`、`．`→`.`）；
-- `--expect` 传一份条款号清单，脚本会报「漏抓/多抓」，这是发现 PDF 丢块的主要手段。
+- 行首 x ≤115 且匹配 `N.N.N`（或 `--max-level 4` 时的 `N.N.N.N`）即条款锚点（先归一化：去空格、`O/o`→`0`、`．`→`.`）；
+- **叶子归约**：有子级的编号（如 `6.2.2`）降为分组标题，只有叶子编号（如 `6.2.2.1`）成为可核对条目；
+- `--expect` 传一份**叶子编号**清单，脚本会报「漏抓/多抓」，这是发现 PDF 丢块的主要手段；清单里的编号也会做 OCR 归一化。
 
 **3. 裁图**
 
@@ -90,6 +101,8 @@ python clause-audit/skill/scripts/crop.py --lines work/lines.json --pages work/p
 - 上下边界取**相邻锚点 y 的中点**再偏移（GAP≈4pt）；`run.y` 是字形顶面不是基线，用固定偏移必切进上一条；
 - 裁完再过一遍墨迹 bbox 去掉上下空白；
 - 页脚用 `• N •` 定位下边界，别用固定页高（不同书页脚位置不同）；
+- **页面渲染 DPI 必须与 `--dpi` 一致**：`crop.py --dpi` 默认 200，若页面图按 144 渲染就必须显式传 `--dpi 144`，否则裁图整体偏移；
+- GB/T 36448 版式：正文横向到 x≈560 points，页脚 y≈777，用 `--x1 560 --footer 770`；中文路径下 PDF 渲染会失败，在 PDF 所在目录用相对文件名调用；
 - 跨页：本页末行以 `。；：!?` 结尾就不续页，否则接下一页并命名 `_p1/_p2`。
 
 **4. 生成 md**
@@ -106,6 +119,101 @@ python clause-audit/skill/scripts/build_md.py --text work/body.md --lines work/l
 
 **每栏跑一次**，用 `--file` 指定该栏文件名（如 `2-条文说明.md`、`3-对照表.md`），用 `--heading` 指定条目标题级别（附录整表栏用 `##`）。**图片目录默认跟 `--file` 同名**（`1-正文条目.md` → `1-正文条目_图片/`），只有要放到别处时才用 `--imgdir` 覆盖。`--record` 配合 `--record-file` 写出 0 号审核记录，每条 `**结论**：待核实`；只在生成第一栏时带 `--record`，避免重复覆盖。
 
+多级标准同样传 `--min-level 2 --max-level 4`；父级编号自动写成 `## 节标题`，节归属按编号前缀现算（`6.2.2.1` 归 `6.2.2`，其后的 `6.2.3` 回到 `6.2`）。合并说明范围 `6.2.2.1～6.2.2.4` 会自动展开校验。级数、叶子归约正则与 `probe.py` 共用 `scripts/clause_num.py`，不要两边各写一份。
+
+**非数字条目号**：若条目号是 `abc`、`A.1`、`GB50016-2014` 这类不带空格的 token（常见于引用标准章、附录表），给 `build_md.py` 传 `--plain-ids`：按 `### <id> <标题>` 收条目、`## <id> <节名>` 收节标题，不做数字叶子归约与范围展开。文本没有 `# 章号 章名` 时用 `--chapter-num 5` 指定输出章目录号。`probe.py` 的数字锚点不适用于这类条目，通常直接由人工/电子版文本生成 md，不需要截图。
+
+**统一编号层 `clause_id.py`**（多形式多级）：把编号抽象成「段序列 + 段类型」，段类型支持 `num`（6.2.1）、`alpha`（7.3.a / A.1）、`circled`（①）、`cn`（十二）、`roman`（Ⅳ）、`bracket`（（1）），可任意组合。对外提供 `parse_id / match_id / parse_any / norm_id / compare_id / parent_id / chain_id / is_prefix_id / leaf_ids / expand_id_range / build_tree`。
+
+**对应关系表 `relations.md`**：把引用关系固化成章级文件，与 `annotations.md` 同模式（顶层 JSON 块 + 人可读表格），不参与编号。汇总 md 在检测到任一章有此文件时自动写顶层 `relationsFile: relations.md`。
+
+```bash
+# 从 refs.json 生成
+python clause-audit/skill/scripts/relations.py --refs work/refs7.json \
+    --out 章节/relations.md --title "第6章 ↔ 第7章" --from-col 2 --to-col 1
+# 从 letter-map 生成（逐列项精确）
+python clause-audit/skill/scripts/relations.py \
+    --letter-map work/letters/7_3-letter-map.json --from-clause 7.3 \
+    --out 章节/relations.md --title "6.3 ↔ 7.3"
+# 校验
+python clause-audit/skill/scripts/relations.py --check 章节/relations.md --ids 章节/1-要求.md
+```
+
+关系类型：`one-to-one`（1:1）、`one-to-many`（1:N）、`many-to-one`（N:1）、`group`（N:M 复杂组）、`missing`（无对应项，写进 `missing[]`）。校验会查非法编号、来源重复、关系类型与条目数是否匹配、目标条目是否存在。前端章节页顶部显示「对应关系」条（组数与类型标签），无文件时自动隐藏。
+
+**章节页的树形层级**：叶子条目是分条的最基础单位。前端从条目的节号与编号链收集全部层级节点，逐级生成节标题行；**某父级没有实际条目时也生成占位行**（标注「无对应内容」），方便对应与补充。占位行不参与核对统计、不写审核记录。`clauseChain` 支持数字、数字+字母、附录、合并范围等编号形式；有 `relations.md` 的章即使层级浅也显示树。
+
+**引用抽取与检查 `refs.py`**：把条款间的对应关系显式化并质检。两种模式：
+
+```bash
+# 显式引用：第7章列项写「符合 6.3.1 要求」，按锚点 y 精确绑定来源
+python clause-audit/skill/scripts/refs.py --lines work/lines.json \
+    --from-prefix 7 --to-prefix 6 --out work/refs.json --title "第7章→第6章"
+
+# 同号隐式：正文栏与说明栏编号相同即对应（GB50174 模式）
+python clause-audit/skill/scripts/refs.py --md 章节/1-正文条目.md \
+    --md2 章节/2-条文说明.md --implicit --title "正文↔说明"
+```
+
+显式模式从 PDF 文字层抓 `6.x.y` 编号 token（中文乱码也能抓，只认编号），剔除 `GB/T 2887—2011` 这类标准号，按 `(来源,目标)` 去重；支持 `6.2.1a)` 这种带字母后缀的引用。输出引用边 JSON 与检查报告：无效目标、无引用目标、无引用来源、多对一/一对多。GB/T 36448 实测 53 条边全部匹配（含 `7.3.a→6.3.1`、`7.5.b→6.5.2`），0 异常；GB50174 同号模式实测 18 条边。
+
+**目录树与统计 `catalog.py`**：拆解前先看标准真实的编号层级，尤其是数字与字母混用的标准：
+
+```bash
+python clause-audit/skill/scripts/catalog.py --md work/body.md --title "第6章 要求"
+python clause-audit/skill/scripts/catalog.py --lines work/lines.json --expect-out work/expect.txt
+python clause-audit/skill/scripts/catalog.py --md work/body.md --expect work/expect.txt
+```
+
+输出多级目录树（含父级层级，无内容的父级也会列出）、编号总数、叶子条目数、最大深度、各级数量与段类型统计。`--expect-out` 直接生成 `probe.py --expect` 用的叶子清单；`--expect` 会报漏抓/多抓。这一步替代人工猜级数：先看清层级，再决定 `--min-level/--max-level` 与哪些父级该降为节。
+
+**子级编号形式可以逐父级声明**（GB/T 36448 的 6.2.1 下是 a/b/c，6.2.2 下却是 6.2.2.1）：
+
+```bash
+# schemes.json: {"6.2.1":"alpha","6.2.2":"num","6.2.3":"alpha","7.3":"alpha"}
+python catalog.py --lines work/lines.json --schemes schemes.json
+# children.txt: 每行 "父级<TAB>孤立子项"，如 6.2.1<TAB>a
+python catalog.py --lines work/lines.json --schemes schemes.json --children children.txt
+```
+
+`clause_id.py` 的 `set_child_scheme / load_schemes / child_id` 会把孤立子项 `a` 补全成 `6.2.1.a`（depth 4），与 `6.2.2.1` 同级。两级告警：
+
+- `detect_mixed_children`：同一父级下混用多种子项形式（如 `6.2.1.a` 和 `6.2.1.1` 并存）。
+- `detect_sibling_scheme_conflicts`：兄弟条款的子项形式不同（如 `6.2.1` 下是 a/b/c、`6.2.2` 下是 6.2.2.1）——这种各自内部统一、但同层写法不同的情况最容易误判。
+
+子项层级由父级决定，**不能靠数 `a` 自身得出**。
+
+**跨章合并展示章**：若两章正文编号逐条对应、只是章号不同（如 GB/T 36448 的 6 章「要求」与 7 章「试验方法」：`6.2.2.1` ↔ `7.2.2.1`），在拆解阶段就并成一个章目录、做成两栏，不要在汇总 md 里做跨章链接：
+
+```bash
+# 第一栏：6 章原文，同时写出 0 号审核记录
+python clause-audit/skill/scripts/build_md.py --text work/require.md --lines work/lines-req.json \
+    --crops work/crops-req.json --out 拆解/GBT36448-2018 \
+    --file 1-要求.md --imgdir 1-要求_图片 --chapter-name "要求与试验方法" \
+    --min-level 2 --max-level 4 --record
+
+# 第二栏：7 章原文映射到 6 章编号，写进同一个章目录；不生成 07_ 章目录
+python clause-audit/skill/scripts/build_md.py --text work/test.md --lines work/lines-test.json \
+    --crops work/crops-test.json --out 拆解/GBT36448-2018 \
+    --file 2-试验.md --imgdir 2-试验_图片 --chapter-name "要求与试验方法" \
+    --map-chapter 7:6 --min-level 2 --max-level 4
+```
+
+**「数字条款 ↔ 字母列项」对齐**（GB/T 36448 的第 6/7 章大量如此）：
+
+- 第 6 章是 `6.3.1`、`6.9.1` 这类数字条款，第 7 章对应位置是一个条款号下挂 `a) b) c)` 列项（如 `7.3` 下 a～g 分别对应 `6.3.1`～`6.3.7`）。单纯 `--map-chapter 7:6` 会把 `7.3` 映射到节号 `6.3`，两栏错位。
+- `letter_items.py` 从 structure 识别字母列项锚点，并从列项文字里的「符合 6.x.y 要求」自动提取映射；缺失的用 `--map-only` 人工补齐。生成 `<条款>-letter-anchors.json` 和 `<条款>-letter-map.json`。
+- 把字母锚点并入 `lines.json`，`crop.py --only 7.3.a,7.3.b,…` 即可一条一图。
+- `build_md.py --letter-map <map.json> --map-chapter 7:6` 把 `7.3.a` 改写成 `6.3.1`，与第 6 章条目号一致。
+
+要点：
+
+- 两次都要给**同一个 `--chapter-name`**，否则会落到两个章目录；
+- 次级章目录用 `--chapter-dir 06.03` 生成 `06.03_制冷要求/`，`build_index.py` 会解析成章号 `6.3`；
+- `--map-chapter 7:6` 同时映射条款号、节号、章号、裁图清单的键和锚点页码；截图文件名仍保留原来的 `7.x`，链接指向第二栏自己的图片目录；
+- `probe.py --expect` 仍按原章号（7.x）写；`crop.py --out` 指向合并章下的 `2-试验_图片/`；
+- 只在第一栏带 `--record`，审核记录只有一份；`build_index.py` 自动扫出两栏，前端无需任何改动。
+
 **5. 生成标准信息汇总 md**
 
 ```bash
@@ -113,9 +221,22 @@ python clause-audit/skill/scripts/build_index.py --root 标准文件与拆解/�
     --id GB50174-2017 --title "数据中心设计规范" --date 2026-12-04
 ```
 
-输出 `标准文件与拆解/拆解/GB50174-2017/GB50174-2017.md`：`schema: 2`，顶层含 `annotationsFile`（默认 `annotations.md`），每章含 `dir/num/title/entries/notes/images/record/imageDir/columns[]`；`columns` 每项为 `{num,file,title,heading}`，按编号升序、不含 0 号。核对工具首页只读这一个文件秒开目录页，进章节才读该章文件——**新标准必须生成它，否则工具无法加载**。
+输出 `标准文件与拆解/拆解/GB50174-2017/GB50174-2017.md`：`schema: 2`，顶层含 `annotationsFile`（默认 `annotations.md`），每章含 `dir/num/title/entries/notes/images/record/imageDir/columns[]`；`columns` 每项为 `{num,file,title,heading,imageDir}`，按编号升序、不含 0 号。核对工具首页只读这一个文件秒开目录页，进章节才读该章文件——**新标准必须生成它，否则工具无法加载**。
 
-脚本默认自动扫描章目录下的 `1-*.md`…`N-*.md` 生成 columns、`0-*.md` 作为审核记录。若栏目命名不符合这个规律，用 `--column 编号:文件名:栏标题:条目级别`（可重复）显式指定，用 `--record` 指定 0 号文件，用 `--annotations-file` 改标注文件名。
+脚本默认自动扫描章目录下的 `1-*.md`…`N-*.md` 生成 columns、`0-*.md` 作为审核记录。若栏目命名不符合这个规律，用 `--column 编号:文件名:栏标题:条目级别[:图片目录]`（可重复）显式指定，用 `--record` 指定 0 号文件，用 `--annotations-file` 改标注文件名。
+
+**章级差异**用 `--chapter-opt` 显式声明，可重复：
+
+```bash
+--chapter-opt 13:cols=2,1,display=items \
+--chapter-opt 14:display=whole,appendix=yes
+```
+
+- `cols=2,1` 决定**本章显示哪几栏及顺序**（不同章节可以不同栏数）；
+- `display=items` 拆分成条目，`display=whole` 整章按整体显示，`display=refs` 为**引用标准章**；
+- **引用标准章不是必须存在的**。若标准里有「规范性引用文件 / 引用标准」这类章节，用 `refs` 标记，并按每条引用标准写一个条目：`### GB50016-2014 建筑设计防火规范`（编号列写不带空格的标准号，正文写标准名称与说明）。审核记录仍是普通的逐条结论，不做目录跳转。
+- `appendix=yes|no` 覆盖附录判定；不写时沿用「单栏 + `##` 级标题」推断；
+- 出现四级以上编号时自动写 `maxLevel`，前端目录页据此显示可折叠的条款树（点击才按需加载章节，不影响秒开）；三级标准不会多写这个字段。
 
 统计口径：条目 = 第一栏按 `heading` 计的条数，说明 = 标题含「说明」的栏条数，截图 = 该章所有图片目录的 png/jpg 数之和；`--stdout` 可先预览不写文件。拆解目录有改动后要重跑一次，保持统计不过期。
 
@@ -159,6 +280,7 @@ python clause-audit/skill/scripts/verify.py --root 标准文件与拆解/拆解/
 4. **一条说明覆盖多条款**：原书标题常是「13.1.2～13.1.4 …」。md 就写范围，不要拆成单条再挂到第一个条款下；也不要当成"文字层串行"打补丁。
 5. **附录跨行合并单元格**：逐行切图会错位。改为**按页切整表**（附录 A 共 11 张），行内容用结构化 md 表列出，合并单元格写「（同 A）」。
 6. **表内公式**：PDF 转出来的 `$ V\left( {\mathrm{m}}^{3}\right) $` 必须人工清洗成 `V(m³)`，否则界面显示乱码。
+7. **CID 字体无中文文字层**（GB/T 36448 全书）：PDF 没有 `/ToUnicode` 表，中文是矢量轮廓，取字只剩 29 个拉丁字母乱码（如 `犌犅／犜` = `GB/T`）和全角标点。这不是普通 OCR 噪声，中文正文**根本不在文字层里**，无法靠清洗还原。按第 5 项确认文字来源后再动手；不要花时间逆向 CID 映射。骨架模式用 `build_skeleton.py`，只写条款号 + 截图 + 页码。字母列项跨页延续（如 6.2.1 的 r) 在下一页开头，被相邻锚点边界截断）用 `letter_items.py --extra-items 字母@页序:y` 补录，须先截图核对。
 
 ## 与核对工具对接
 

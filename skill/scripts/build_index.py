@@ -30,10 +30,11 @@ import re
 import sys
 
 IMG_EXT = ('.png', '.jpg', '.jpeg')
-CH_DIR = re.compile(r'^(\d{2})_(.+)$')
+CH_DIR = re.compile(r'^(\d{2})(?:\.(\d{2}))?_(.+)$')
 COL_FILE = re.compile(r'^(\d+)-(.+)\.md$')
 HEAD3 = re.compile(r'(?m)^###\s+')
 HEAD2 = re.compile(r'(?m)^##\s+')
+ENTRY_ID = re.compile(r'(?m)^#{2,3}\s+(\S+)')
 LINK_RE = re.compile(r'\]\(([^)]+)/([^)/]+\.(?:png|jpg|jpeg))\)', re.I)
 PROOF_DIR = '校对图片'          # 校对暂存区，不算正式截图目录
 
@@ -134,7 +135,8 @@ def chapter_info(cdir, explicit, record_file, annotations_file):
     m = CH_DIR.match(name)
     if not m:
         return None
-    num, raw = m.group(1), m.group(2)
+    num = str(int(m.group(1))) + ('.' + str(int(m.group(2))) if m.group(2) else '')
+    raw = m.group(3)
     title = raw.replace('_', ' ')
     title = re.sub(r'附录\s*A', '附录 A', title)
     cols, record = scan_columns(cdir, explicit, record_file)
@@ -146,9 +148,9 @@ def chapter_info(cdir, explicit, record_file, annotations_file):
             entries = n
         if '说明' in col['title']:
             notes = n
-    return {
+    info = {
         'dir': name,
-        'num': str(int(num)),
+        'num': num,
         'title': title,
         'entries': entries,
         'notes': notes,
@@ -157,15 +159,54 @@ def chapter_info(cdir, explicit, record_file, annotations_file):
         'imageDir': (cols[0]['imageDir'] if cols else pick_image_dir(cdir)),
         'columns': cols,
     }
+    # 只有出现四级以上编号才写 maxLevel，三级标准的信息文件保持逐字节不变。
+    ids = ENTRY_ID.findall(read_text(os.path.join(cdir, cols[0]['file']))) if cols else []
+    levels = [len(x.split('.')) for x in ids if re.fullmatch(r'\d+(?:\.\d+)+', x)]
+    if levels and max(levels) > 3:
+        info['maxLevel'] = max(levels)
+    return info
 
 
-def build(root, std_id, title, date, explicit, record_file, annotations_file):
+def parse_chapter_opts(raw_list):
+    """章级覆盖：--chapter-opt 6:cols=1,2,display=items"""
+    out = {}
+    for raw in raw_list:
+        num, sep, rest = str(raw).partition(':')
+        if not sep:
+            continue
+        kv = {}
+        # 只在下一个 key= 处断开，避免把 cols=2,1 的值切碎。
+        for pair in re.split(r',\s*(?=[A-Za-z_]\w*=)', rest):
+            k, eq, v = pair.partition('=')
+            if eq:
+                kv[k.strip()] = v.strip()
+        try:
+            out[str(int(num))] = kv
+        except ValueError:
+            continue
+    return out
+
+
+def build(root, std_id, title, date, explicit, record_file, annotations_file, chapter_opts=None):
+    opts = parse_chapter_opts(chapter_opts or [])
     chapters = []
+    has_relations = False
     for name in sorted(os.listdir(root)):
         p = os.path.join(root, name)
         if os.path.isdir(p):
+            if os.path.exists(os.path.join(p, 'relations.md')):
+                has_relations = True
             c = chapter_info(p, explicit, record_file, annotations_file)
             if c:
+                o = opts.get(c['num'])
+                if o:
+                    if 'cols' in o:
+                        pick = [int(x) for x in o['cols'].split(',') if x.strip().isdigit()]
+                        c['columns'] = [col for n in pick for col in c['columns'] if col['num'] == n]
+                    if 'display' in o:
+                        c['display'] = o['display']
+                    if 'appendix' in o:
+                        c['appendix'] = o['appendix'].lower() in ('1', 'true', 'yes', 'whole')
                 chapters.append(c)
     totals = {
         'chapters': len(chapters),
@@ -182,6 +223,8 @@ def build(root, std_id, title, date, explicit, record_file, annotations_file):
         'annotationsFile': annotations_file,
         'chapters': chapters,
     }
+    if has_relations:
+        meta['relationsFile'] = 'relations.md'
     pretty_id = re.sub(r'([A-Za-z])(\d)', r'\1 \2', std_id)
     lines = [
         '# 标准信息 · %s' % pretty_id,
@@ -221,6 +264,9 @@ def main():
                     help='显式栏目 编号:文件名:栏标题:条目级别，可重复；不给则自动扫描 N-*.md')
     ap.add_argument('--record', default='', help='0 号审核记录文件名，默认自动扫描 0-*.md')
     ap.add_argument('--annotations-file', default='annotations.md', help='标注文件名，不参与编号')
+    ap.add_argument('--chapter-opt', action='append', default=[],
+                    help='章级覆盖 章号:cols=1,2,display=items|whole|refs[,appendix=yes]，可重复；'
+                         'cols 决定本章显示哪几栏及顺序，whole 整章显示，refs 为引用标准章（按标准列表分条目）')
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
@@ -229,7 +275,7 @@ def main():
         return 2
     std_id = args.id or os.path.basename(root)
     text, totals = build(root, std_id, args.title, args.date,
-                         args.column, args.record, args.annotations_file)
+                         args.column, args.record, args.annotations_file, args.chapter_opt)
 
     if args.stdout:
         # 走 buffer，避免 Windows 文本模式把 \n 转成 \r\n，保证与落盘内容一致。

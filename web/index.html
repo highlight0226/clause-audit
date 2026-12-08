@@ -201,8 +201,53 @@ body.proof .figops{display:flex}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .meta{margin:0 20px;padding:12px 2px 10px;border-bottom:1px solid var(--line);
   color:var(--muted);font-size:11.5px;line-height:1.75}
+.relbar{margin:0 20px;padding:8px 12px;border-bottom:1px solid var(--line);
+  background:var(--accent-soft);color:var(--ink-2);font-size:12px;line-height:1.7}
+.relbar b{font-weight:500;color:var(--accent-2)}
+.relbar .rel-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.relbar .rel-tags span{border:1px solid var(--line);border-radius:4px;padding:1px 6px;
+  font-family:var(--mono);font-size:11px}
+.reftext{color:var(--muted);border-left:2px solid var(--warn);padding-left:8px;
+  font-style:normal;background:var(--accent-soft);padding:4px 8px;border-radius:3px}
+.rel-panel{margin-top:10px;max-height:340px;overflow:auto;background:var(--paper);
+  border:1px solid var(--line);border-radius:5px;padding:10px 12px}
+.rel-hint{color:var(--muted);font-size:11.5px;margin-bottom:8px}
+.rel-table{width:100%;border-collapse:collapse;font-size:12px}
+.rel-table th,.rel-table td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
+.rel-table th{color:var(--muted);font-weight:500;font-size:11px}
+.rel-id{font-family:var(--mono);color:var(--accent-2);cursor:pointer}
+.rel-id:hover{text-decoration:underline}
+.rel-missing{background:var(--accent-soft)}
+.rel-ph{color:var(--muted);font-style:italic}
 .secrow{padding:9px 14px;background:#f2f1ec;border-bottom:1px solid var(--line);
   font-family:var(--mono);font-size:12px;color:var(--ink-2);letter-spacing:.3px}
+.secrow.tree{display:flex;align-items:center;gap:6px}
+.secrow.ph{color:var(--muted);font-style:italic}
+.secrow.ph::after{content:'（无对应内容）';margin-left:8px;font-size:11px;opacity:.75}
+.secbtn.placeholder{visibility:hidden}
+.secrow[data-depth="2"]{padding-left:30px;background:#f6f5f0}
+.secrow[data-depth="3"]{padding-left:48px;background:#faf9f6}
+.secrow[data-depth="4"]{padding-left:66px;background:#fcfbf9}
+.secbtn{border:0;background:transparent;color:var(--muted);font:12px/1 var(--mono);
+  cursor:pointer;padding:2px 5px;border-radius:4px}
+.secbtn:hover{background:var(--accent-soft);color:var(--accent-2)}
+.row[data-depth="2"] .cell:first-child{padding-left:22px}
+.row[data-depth="3"] .cell:first-child{padding-left:40px}
+.row[data-depth="4"] .cell:first-child{padding-left:58px}
+.treebtn{border:0;background:transparent;color:var(--accent);font-size:11.5px;
+  padding:0;cursor:pointer;font-family:inherit}
+.treebtn:hover{text-decoration:underline}
+.treepanel{margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--bg);max-height:220px;overflow:auto;text-align:left}
+.treenode{font-size:11.5px;line-height:1.9;font-family:var(--mono)}
+.treenode .kids{margin-left:14px;border-left:1px solid var(--line);padding-left:10px}
+.treenode .leaf{display:block;color:var(--ink-2);cursor:pointer}
+.treenode .leaf:hover{color:var(--accent);text-decoration:underline}
+.treenode .jump{cursor:pointer;color:var(--ink-2)}
+.treenode .jump:hover{color:var(--accent);text-decoration:underline}
+.treenode .fold{border:0;background:transparent;color:var(--muted);cursor:pointer;
+  font:11px/1 var(--mono);padding:0 4px 0 0}
+.treenode .fold:hover{color:var(--accent)}
 .chips{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px}
 .chip-st{border:1px solid var(--line);background:#fff;color:var(--ink-2);font-size:11.8px;
   padding:2px 9px;border-radius:999px;cursor:pointer;line-height:1.6;transition:all .12s}
@@ -349,6 +394,7 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
       </div>
     </div>
   </div>
+  <div class="relbar hidden" id="relbar"></div>
   <div class="gridhead" id="gridhead"></div>
   <div class="rows" id="rows"></div>
   <div class="footer" id="foot"></div>
@@ -434,6 +480,7 @@ const pct = (a,b) => b ? a/b*100 : 0;
 
 const S = { standards:[], manifests:{}, dirHandles:{}, std:'', meta:null, chapters:[], chapter:null,
             items:[], byId:{}, query:'', status:'', searchRows:null, urls:[],
+            collapsed:new Set(), treeCache:{},
             annotationsFile:'annotations.md', proof:false, proofEd:null };
 const CHECK_FILE='check.md';
 const PROOF_IMG_DIR='校对图片';   // 校对期间的图片暂存目录；接受后会迁入正式截图目录
@@ -486,16 +533,53 @@ function splitTable(lines,i){
   }
   return [rows,i];
 }
+// 合并说明的范围展开：支持任意级数（6.2.2.1～6.2.2.4 也可以）。
+// 与 skill/scripts/clause_num.py 的 expand_range 保持同构。
 function expandIds(tok){
   tok=String(tok||'').trim();
   const parts=tok.split(/[、，,]/).map(x=>x.trim()).filter(Boolean);
   if(parts.length>1){ const out=[]; for(const p of parts) out.push(...expandIds(p)); return out; }
-  const m=/^(\d{1,2}\.\d{1,2})\.(\d{1,2})\s*[～~\-—－]\s*(\d{1,2}\.\d{1,2})\.(\d{1,2})$/.exec(tok);
+  const m=/^(.+?)\.(\d{1,2})\s*[～~\-—－]\s*(.+?)\.(\d{1,2})$/.exec(tok);
   if(!m || m[1]!==m[3]) return [tok];
   const a=+m[2],b=+m[4];
   if(b<a || b-a>30) return [tok];
   const out=[]; for(let k=a;k<=b;k++) out.push(m[1]+'.'+k);
   return out;
+}
+// 条款号层级：6.2.2.1 → ['6','6.2','6.2.2','6.2.2.1']，用于树状折叠。
+function clauseChain(id){
+  // 支持数字（6.2.2.1）、数字+字母（7.3.a）、附录（A.1）、孤立字母（a）。
+  // 每段可以是 数字 / 字母 / 罗马 / 圈号 / 中文数字，按 '.' 或 '-' 切分。
+  let t=String(id||'').trim();
+  if(!t) return [];
+  // 合并说明 6.3.1～6.3.3：按首编号建链，范围尾部不作为层级。
+  const range=t.match(/^(.+?)[～~\-—－]/);
+  if(range && /^\d/.test(range[1])) t=range[1];
+  const segs=t.split(/[.\-．]/).filter(Boolean);
+  if(segs.length<2 && !/^[0-9A-Za-z①②③④⑤⑥⑦⑧⑨⑩〇零一二三四五六七八九十百]+$/.test(t)) return [t];
+  const out=[];
+  for(let i=1;i<=segs.length;i++) out.push(segs.slice(0,i).join('.'));
+  return out;
+}
+function foldKey(dir,num){ return String(dir||'')+'|'+String(num||''); }
+function isFolded(dir,num){ return S.collapsed.has(foldKey(dir,num)); }
+function foldedForEntry(e){
+  if(!e||!S.chapter) return false;
+  return clauseChain(e.section||'').some(n=>isFolded(S.chapter.dir,n));
+}
+// 只有出现三级以上节号（如 6.2.2）才需要树；三级标准保持原来的平铺样式。
+function hasClauseTree(c){
+  return (c.sections||[]).some(s=>clauseChain(s.num).length>2) ||
+         (c.entries||[]).some(e=>clauseChain(e.id).length>3) ||
+         !!(c.relations&&c.relations.relations&&c.relations.relations.length);
+}
+function applySectionFolds(){
+  if(!S.chapter) return;
+  $$('#rows .secrow').forEach(sec=>{
+    const n=sec.dataset.sec||'';
+    const hidden=clauseChain(n).some(x=>x!==n&&isFolded(S.chapter.dir,x));
+    sec.classList.toggle('hidden',hidden);
+  });
 }
 function parseEntries(text){
   const lines=String(text||'').split(/\r?\n/);
@@ -708,18 +792,31 @@ async function resolveFile(base,rel){
   return await h.getFileHandle(decodeURIComponent(parts[parts.length-1]));
 }
 
+function parseRelations(text){
+  const m=String(text||'').match(/```json\s*([\s\S]*?)```/);
+  if(!m) return {schema:1,relations:[],missing:[]};
+  try{ const d=JSON.parse(m[1]); return {schema:d.schema||1,
+    title:d.title||'', fromCol:d.fromCol||'', toCol:d.toCol||'',
+    relations:d.relations||[], missing:d.missing||[]}; }
+  catch(e){ return {schema:1,relations:[],missing:[]}; }
+}
+
 function applyManifest(meta){
   S.meta=meta; S.searchRows=null;
   S.annotationsFile=meta.annotationsFile||'annotations.md';
+  S.relationsFile=meta.relationsFile||'relations.md';
   S.chapters=(meta.chapters||[]).map(c=>{
     const cols=(c.columns||[]).slice().sort((a,b)=>Number(a.num)-Number(b.num))
       .map(col=>({...col, imageDir:col.imageDir||(col.file?String(col.file).replace(/\.md$/i,'')+'_图片/':'')}));
+    // 显示模式：manifest 显式声明优先；未声明时仍按「单栏 + ## 级标题」推断整表。
+    const display=c.display||((cols.length===1&&cols[0].heading==='##')?'whole':'items');
     return {
       dir:c.dir, num:String(c.num||''), title:nice(c.title||c.dir),
       entriesCount:Number(c.entries||0), notesCount:Number(c.notes||0), imagesCount:Number(c.images||0),
+      maxLevel:Number(c.maxLevel||0),
       columns:cols, record:c.record||'0-审核记录.md', imageDir:c.imageDir||'1-正文条目_图片/',
-      // 附录整表：manifest 显式声明优先，否则按「单栏 + ## 级标题」判定，不再靠栏名猜。
-      appendix:c.appendix!=null?!!c.appendix:(cols.length===1&&cols[0].heading==='##'),
+      display,
+      appendix:c.appendix!=null?!!c.appendix:(display==='whole'),
       handle:null, entries:null, sections:[], meta:[], recordHeader:'', marks:[], checks:[], imgOverrides:{}
     };
   });
@@ -799,6 +896,7 @@ async function loadChapter(dir){
   c.handle=h;
   const recs=parseRecord(await readText(h,c.record));
   c.marks=parseMarks(await readText(h,S.annotationsFile));
+  c.relations=parseRelations(await readText(h,S.relationsFile));
   const ck=parseChecks(await readText(h,CHECK_FILE));
   c.checks=ck.checks;                       // 文字校对（每条一段完整 md）
   c.imgOverrides={};                         // 图片校对：key = 条款号|栏号
@@ -853,8 +951,42 @@ function summary(st,total){
   if(left) parts.push('未填 '+left);
   return parts.length?parts.join(' · '):'未填 '+total;
 }
+// 目录页条款树：不预先读章节，点开按钮才按需加载，保持目录页秒开。
+async function ensureTreeEntries(ch){
+  if(ch.entries) return ch.entries;
+  if(S.treeCache[ch.dir]) return S.treeCache[ch.dir];
+  try{ await loadChapter(ch.dir); S.treeCache[ch.dir]=ch.entries||[]; }
+  catch(e){ toast('条款树加载失败：'+e.message); S.treeCache[ch.dir]=[]; }
+  return S.treeCache[ch.dir];
+}
+function homeTreeHtml(ch,entries){
+  const secs=new Map((ch.sections||[]).map(s=>[s.num,s.name]));
+  const roots=[],map=new Map();
+  const leafHtml=(e,dir)=>`<span class="leaf" data-tree-id="${esc(e.id)}" data-tree-dir="${esc(dir)}" title="跳转到本章 ${esc(e.id)}">↗ ${esc(e.id)} ${esc(String(e.title||'').replace(/^\S+\s*/,''))}</span>`;
+  for(const e of entries){
+    const sec=e.section&&secs.has(e.section)?e.section:'';
+    // 章号那一级已在卡片标题里，树里从节号开始，避免多一层空节点。
+    const chain=sec?clauseChain(sec).slice(1):[];
+    let arr=roots;
+    for(let i=0;i<chain.length;i++){
+      const p=chain[i];
+      if(!map.has(p)){ const n={num:p,name:secs.get(p)||'',kids:[],leaves:[],dir:ch.dir}; map.set(p,n); arr.push(n); }
+      const n=map.get(p);
+      if(i===chain.length-1) n.leaves.push(e); else arr=n.kids;
+    }
+    if(!chain.length) roots.push({leaf:e,dir:ch.dir});
+  }
+  const nodeHtml=n=>{
+    if(n.leaf) return leafHtml(n.leaf,n.dir);
+    const open=!isFolded(n.dir,n.num);
+    const kids=n.kids.map(nodeHtml).join('')+n.leaves.map(l=>leafHtml(l,n.dir)).join('');
+    return `<div class="treenode"><button class="fold" data-fold-dir="${esc(n.dir)}" data-fold-num="${esc(n.num)}">${open?'▾':'▸'}</button><span class="jump" data-tree-sec="${esc(n.num)}" data-tree-dir="${esc(n.dir)}" title="跳转到本节第一条">${esc(n.num)} ${esc(n.name)}</span><div class="kids"${open?'':' style="display:none"'}>${kids}</div></div>`;
+  };
+  return roots.map(nodeHtml).join('')||'<div class="empty-box">本章没有可折叠的多级条款</div>';
+}
 function renderHome(){
   releaseImages();
+  $('#relbar').classList.add('hidden');
   $('#appChapter').classList.add('hidden');
   $('#appHome').classList.remove('hidden');
   const sel=$('#stdSel');
@@ -886,14 +1018,49 @@ function renderHome(){
       const cs=c.entries?counts(c.entries):null;
       const cnt=c.entries?c.entries.length:c.entriesCount;
       const meta=c.appendix?'<span>整表分页</span>':`<span>说明 <b>${c.notesCount}</b></span>`;
+      const treeable=Number(c.maxLevel)>3||hasClauseTree(c);
       return `<a class="card" href="#" data-dir="${esc(c.dir)}">
         <div class="top"><span class="no">${esc(c.num)}</span><span class="cnt">${cnt} 条</span></div>
         <div class="name">${esc(c.title)}</div>
         <div class="meta">${meta}<span>${c.entries?'已判定 <b>'+(cs['符合']+cs['不符合']+cs['不适用'])+'</b>':'未加载'}</span></div>
         ${cs?barHtml(cs,cnt):''}
-        <div class="hint">${cs?summary(cs,cnt):'点击按需加载本章正文 / 说明 / 记录 / 截图'}</div></a>`;
+        <div class="hint">${cs?summary(cs,cnt):'点击按需加载本章正文 / 说明 / 记录 / 截图'}</div>
+        ${treeable?`<button class="treebtn" data-tree="${esc(c.dir)}">▸ 条款树（按需加载）</button><div class="treepanel hidden"></div>`:''}</a>`;
     }).join('');
-    $$('#cards .card').forEach(el=>el.onclick=ev=>{ev.preventDefault();openChapter(el.dataset.dir);});
+    $$('#cards .card').forEach(el=>el.onclick=async ev=>{
+      ev.preventDefault();
+      const tb=ev.target.closest('.treebtn');
+      if(tb){
+        const ch=S.chapters.find(x=>x.dir===tb.dataset.tree), panel=tb.nextElementSibling;
+        if(!panel.classList.contains('hidden')){ panel.classList.add('hidden'); tb.textContent='▸ 条款树'; return; }
+        tb.textContent='条款树加载中…';
+        const entries=await ensureTreeEntries(ch);
+        panel.innerHTML=homeTreeHtml(ch,entries);
+        panel.classList.remove('hidden'); tb.textContent='▾ 条款树';
+        return;
+      }
+      const fold=ev.target.closest('.fold');
+      if(fold){
+        const kids=fold.nextElementSibling, open=kids.style.display!=='none';
+        kids.style.display=open?'none':''; fold.textContent=open?'▸':'▾';
+        return;
+      }
+      const leaf=ev.target.closest('[data-tree-id]');
+      if(leaf){ openChapter(leaf.dataset.treeDir,leaf.dataset.treeId); return; }
+      const jump=ev.target.closest('[data-tree-sec]');
+      if(jump){
+        const ch=S.chapters.find(x=>x.dir===jump.dataset.treeDir);
+        const entries=(ch&&ch.entries)||S.treeCache[jump.dataset.treeDir]||[];
+        const sec=jump.dataset.treeSec;
+        const first=entries.find(e=>e.section===sec)||
+          entries.find(e=>clauseChain(e.section||'').includes(sec));
+        openChapter(jump.dataset.treeDir,first?first.id:null);
+        return;
+      }
+      // 点面板空白处不打开章节卡片
+      if(ev.target.closest('.treepanel')) return;
+      openChapter(el.dataset.dir);
+    });
   }
   $('#footer').textContent='纯前端版 · 选一次标准目录即可，进章节不再弹窗；目录页秒开，章节按需读取，结论写回各章的 0 号审核记录。　·　v'+APP_VERSION;
 }
@@ -1013,7 +1180,10 @@ function renderBlocks(blocks,side,id){
   const html=[];
   for(const [bi,b] of (blocks||[]).entries()){
     const attr=' data-side="'+(side||'')+'" data-bi="'+bi+'"';
-    if(b.t==='p') html.push('<p'+attr+'>'+markedText(b.v,marks,bi)+'</p>');
+    if(b.t==='p'){
+      const cls=b.v.startsWith('参考文字：')?' class="reftext"':'';
+      html.push('<p'+cls+attr+'>'+markedText(b.v,marks,bi)+'</p>');
+    }
     else if(b.t==='cap') html.push('<div class="cap"'+attr+'>'+markedText(b.v,marks,bi)+'</div>');
     else if(b.t==='table'){
       const rows=b.rows||[]; if(!rows.length) continue;
@@ -1156,7 +1326,7 @@ function applyFilter(){
   for(const it of S.items){
     const cur=statusOf(it.saved);
     const hit=(!q||it.row.dataset.search.includes(q)) &&
-      (!st||(st==='未填'?!cur:cur===st));
+      (!st||(st==='未填'?!cur:cur===st)) && !foldedForEntry(it.entry);
     it.row.classList.toggle('hidden',!hit);
     if(hit) n++;
   }
@@ -1847,6 +2017,57 @@ $('#fixBody').addEventListener('click',async ev=>{
   const img=ev.target.closest('img.fx-thumb');
   if(img&&img.src) window.open(img.src,'_blank');
 });
+function renderRelBar(c){
+  const bar=$('#relbar');
+  const r=c.relations||{relations:[],missing:[]};
+  if(!r.relations.length && !r.missing.length){ bar.classList.add('hidden'); bar.innerHTML=''; return; }
+  const kinds={};
+  for(const x of r.relations) kinds[x.type||'one-to-one']=(kinds[x.type||'one-to-one']||0)+1;
+  const tags=Object.keys(kinds).map(k=>'<span>'+esc(k)+' '+kinds[k]+'</span>');
+  if(r.missing.length) tags.push('<span>缺项 '+r.missing.length+'</span>');
+  bar.innerHTML='<b>对应关系</b> · '+esc(r.title||'')+'：'+r.relations.length+' 组'+
+    '<button class="btn ghost" id="relToggle" style="margin-left:10px">展开对应表</button>'+
+    '<div class="rel-tags">'+tags.join('')+'</div>'+
+    '<div id="relPanel" class="rel-panel hidden"></div>';
+  bar.classList.remove('hidden');
+  $('#relToggle').onclick=()=>{
+    const p=$('#relPanel');
+    if(p.classList.contains('hidden')){ renderRelPanel(c); p.classList.remove('hidden'); $('#relToggle').textContent='收起对应表'; }
+    else { p.classList.add('hidden'); $('#relToggle').textContent='展开对应表'; }
+  };
+}
+
+function renderRelPanel(c){
+  const r=c.relations||{relations:[],missing:[]};
+  const cols=c.columns||[];
+  const label=n=>cols.find(x=>String(x.num)===String(n))?.title||('栏'+n);
+  const lines=[];
+  lines.push('<div class="rel-hint">一列对应一组。来源栏条目与目标栏条目互相定位；缺项用占位显示，保证对应完整。</div>');
+  lines.push('<table class="rel-table"><thead><tr><th>组</th><th>'+esc(label(r.fromCol))+'</th><th>'+esc(label(r.toCol))+'</th><th>关系</th></tr></thead><tbody>');
+  for(const x of r.relations){
+    const src=(x.from||[]).map(n=>'<span class="rel-id" data-goto="'+esc(n)+'">'+esc(n)+'</span>').join('、')||'—';
+    const dst=(x.to||[]).map(n=>'<span class="rel-id" data-goto="'+esc(n)+'">'+esc(n)+'</span>').join('、')||'—';
+    lines.push('<tr><td>'+esc(x.id||'')+'</td><td>'+src+'</td><td>'+dst+'</td><td>'+esc(x.type||'one-to-one')+'</td></tr>');
+  }
+  for(const m of r.missing){
+    lines.push('<tr class="rel-missing"><td>缺项</td><td>'+
+      (String(m.col)===String(r.fromCol)?'<span class="rel-ph">— 无对应 —</span>':esc(m.col))+
+      '</td><td>'+(String(m.col)===String(r.toCol)?'<span class="rel-ph">'+esc(m.id)+' 无对应</span>':esc(m.id))+
+      '</td><td>missing'+(m.note?' · '+esc(m.note):'')+'</td></tr>');
+  }
+  lines.push('</tbody></table>');
+  const p=$('#relPanel'); p.innerHTML=lines.join('');
+  p.querySelectorAll('[data-goto]').forEach(el=>{
+    el.onclick=()=>{
+      const id=el.dataset.goto;
+      const row=document.getElementById('r-'+id);
+      if(row){ row.scrollIntoView({block:'center'}); row.classList.add('flash');
+        setTimeout(()=>row.classList.remove('flash'),2200); }
+      else toast('本页未找到条目 '+id+'（可能属于其他章）');
+    };
+  });
+}
+
 async function openChapter(dir,focusId,nav='push'){
   // 切到另一章前先确认未保存的核对记录，避免静默丢失。
   if(S.chapter&&S.chapter.dir!==dir&&hasUnsavedEdits()&&
@@ -1880,19 +2101,72 @@ async function openChapter(dir,focusId,nav='push'){
   $('#gridhead').innerHTML=c.columns.map(x=>'<div>'+esc(x.title)+'</div>').join('')+
     '<div>审核记录（Markdown）</div>';
 
+  renderRelBar(c);
   const box=document.createElement('div');
   box.className='meta'; box.innerHTML=c.meta.map(m=>'<div>· '+esc(m)+'</div>').join('');
   const rows=$('#rows'); rows.innerHTML='';
   document.querySelectorAll('#appChapter .meta').forEach(x=>x.remove());
   rows.before(box);
+  const tree=hasClauseTree(c);
+  // 收集所有层级节点：条目自身节 + 节标题 + 条目号的各级父级。
+  // 没有实际条目的层级也生成占位行，方便对应与补充。
+  const secNames={};
+  for(const s of (c.sections||[])) secNames[s.num]=s.name||'';
+  const allNodes=new Map();
+  const addNode=(n)=>{ if(n&&!allNodes.has(n)) allNodes.set(n,false); };
+  // 节节点只来自条目的 section 与章内 sections[]；条目编号本身不是节，
+  // 否则会把每条条目都渲染成一个占位节行，看起来像「条目消失」。
+  for(const e of c.entries){
+    for(const n of clauseChain(e.section||'')) addNode(n);
+    if(e.section) allNodes.set(e.section,true);
+  }
+  for(const s of (c.sections||[])){
+    for(const n of clauseChain(s.num)) addNode(n);
+    allNodes.set(s.num,true);
+  }
+  // 只保留出现在条目/节里的节点，避免把 6 / 7 这种章级也渲染出来。
+  const ordered=[...allNodes.keys()].filter(n=>{
+    const ch=clauseChain(n);
+    return ch.length>=2 || (c.sections||[]).some(s=>s.num===n);
+  });
+  ordered.sort((a,b)=>{
+    const ca=clauseChain(a),cb=clauseChain(b);
+    for(let i=0;i<Math.min(ca.length,cb.length);i++){
+      if(ca[i]===cb[i]) continue;
+      const na=parseInt(ca[i],10),nb=parseInt(cb[i],10);
+      if(!isNaN(na)&&!isNaN(nb)) return na-nb;
+      return String(ca[i]).localeCompare(String(cb[i]));
+    }
+    return ca.length-cb.length;
+  });
+  const rendered=new Set();
+  const ensureSec=(n)=>{
+    if(rendered.has(n)||!allNodes.has(n)) return;
+    // 先渲染祖先节点
+    const chain=clauseChain(n);
+    // 只渲染严格祖先（比当前短），不能包含 n 自己，否则无限递归。
+    for(let i=1;i<chain.length-1;i++) ensureSec(chain[i]);
+    const has=!!(c.entries||[]).some(e=>e.section===n);
+    const sec=document.createElement('div');
+    sec.className='secrow'+(tree?' tree':'')+(has?'':' ph');
+    sec.dataset.sec=n;
+    if(tree){
+      sec.dataset.depth=String(chain.length);
+      const btn=document.createElement('button');
+      btn.className='secbtn'+(has?'':' placeholder');
+      btn.dataset.secfold=n; btn.title='折叠 / 展开本级条款';
+      btn.textContent=isFolded(c.dir,n)?'▸':'▾';
+      sec.appendChild(btn);
+    }
+    sec.appendChild(document.createTextNode(n+(secNames[n]?'  '+secNames[n]:'')));
+    rows.appendChild(sec); rendered.add(n);
+  };
   let lastSec=null;
   for(const e of c.entries){
-    if(e.section&&e.section!==lastSec){
-      const sec=document.createElement('div'); sec.className='secrow';
-      sec.textContent=e.section+((c.sections.find(s=>s.num===e.section)||{}).name?'  '+(c.sections.find(s=>s.num===e.section)||{}).name:'');
-      rows.appendChild(sec); lastSec=e.section;
-    }
+    for(const n of clauseChain(e.section||'')) ensureSec(n);
+    if(e.section&&e.section!==lastSec) lastSec=e.section;
     const row=document.createElement('div'); row.className='row'; row.id='r-'+e.id; row.dataset.id=e.id;
+    if(tree) row.dataset.depth=String(clauseChain(e.section||e.id).length);
     row.dataset.search=rowSearchText(e);
     const cells=c.columns.map((col,idx)=>renderCell(e,col,idx)).join('');
     row.innerHTML=cells+'<div class="cell rec" data-rec><div class="cellbody"></div></div>';
@@ -1910,13 +2184,28 @@ async function openChapter(dir,focusId,nav='push'){
   };
   if(nav==='push') pushChapterState(dir);
   else if(nav==='replace') replaceChapterState(dir);
-  applyFilter();
+  applySectionFolds(); applyFilter();
   if(focusId) setTimeout(()=>{
     const el=document.getElementById('r-'+focusId);
-    if(el){ el.classList.remove('hidden'); el.scrollIntoView({block:'center'}); el.classList.add('flash');
-      setTimeout(()=>el.classList.remove('flash'),2200); }
+    if(el){
+      const it=S.byId[focusId];
+      if(it&&it.entry&&it.entry.section) clauseChain(it.entry.section).forEach(n=>S.collapsed.delete(foldKey(dir,n)));
+      $$('#rows [data-secfold]').forEach(x=>{x.textContent=isFolded(dir,x.dataset.secfold)?'▸':'▾';});
+      applySectionFolds(); applyFilter();
+      el.scrollIntoView({block:'center'}); el.classList.add('flash');
+      setTimeout(()=>el.classList.remove('flash'),2200);
+    }
   },60);
 }
+$('#rows').addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-secfold]');
+  if(!b||!S.chapter) return;
+  const num=b.dataset.secfold, key=foldKey(S.chapter.dir,num);
+  if(S.collapsed.has(key)) S.collapsed.delete(key); else S.collapsed.add(key);
+  const folded=S.collapsed.has(key);
+  $$('#rows [data-secfold]').forEach(x=>{ if(x.dataset.secfold===num) x.textContent=folded?'▸':'▾'; });
+  applySectionFolds(); applyFilter();
+});
 
 /* ===================== 事件绑定 ===================== */
 $('#pickBtn').onclick=async()=>{

@@ -105,7 +105,20 @@ def main():
     ap.add_argument('--to', dest='hi', type=int)
     ap.add_argument('--only', help='只裁这些条款号，逗号分隔')
     ap.add_argument('--manifest', default='')
+    ap.add_argument('--footer', type=float, default=0,
+                    help='正文下边界 points；0 表示用默认 535（GB50174），'
+                         '版式不同的标准按页脚位置覆盖，如 790')
+    ap.add_argument('--top', type=float, default=0, help='正文上边界 points，0 表示默认 44')
+    ap.add_argument('--x1', type=float, default=0, help='正文右边界 points，0 表示默认 372')
     args = ap.parse_args()
+
+    global FOOTER, TOP, X1
+    if args.footer:
+        FOOTER = args.footer
+    if args.top:
+        TOP = args.top
+    if args.x1:
+        X1 = args.x1
 
     data = json.load(open(args.lines, encoding='utf-8'))
     rows = load_pages(data)
