@@ -115,16 +115,20 @@ select.sel{width:104px;padding-right:4px;cursor:pointer;border:1px solid var(--l
   background:var(--bg);border-bottom:1px solid var(--line);padding:0 20px}
 .gridhead>div{padding:8px 14px;font-size:11.5px;letter-spacing:.6px;color:var(--muted);font-weight:600}
 .gridhead>div+div{border-left:1px solid var(--line)}
-.rows{padding:0 20px 80px}
-.row{display:grid;grid-template-columns:repeat(var(--collen,2),minmax(0,1fr)) minmax(280px,1.1fr);border-bottom:1px solid var(--line);background:var(--surface)}
-.row:first-child{border-top:1px solid var(--line)}
-.row:hover{background:#fcfcfa}
-.row>.cell{padding:14px 14px 16px;min-width:0}
+.rows{padding:0 20px 80px;display:grid;grid-template-columns:repeat(var(--collen,2),minmax(0,1fr)) minmax(280px,1.1fr)}
+/* 合并后每行不再是独立 grid；cell 直接落在 #rows 的大 grid 上，按 grid-row 定位 */
+.row{display:contents}
+.row>.cell{padding:14px 14px 16px;min-width:0;border-bottom:1px solid var(--line);background:var(--surface)}
+.row:hover>.cell{background:#fcfcfa}
 .row>.cell+.cell{border-left:1px solid var(--line-2)}
+.cell[data-merged]{background:var(--accent-soft);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px}
+.secrow{grid-column:1/-1}
 .cell .head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .no{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--accent-2);
   background:var(--accent-soft);border-radius:4px;padding:1px 6px;white-space:nowrap}
 .no.alt{color:var(--ink-2);background:#f1f0ec}
+button.no{border:none;cursor:pointer;font-family:inherit}
+button.no:hover{background:var(--warn-soft);color:var(--warn)}
 .tname{font-size:13px;color:var(--ink-2)}
 .pg{margin-left:auto;color:var(--muted);font-size:11px;font-family:var(--mono)}
 .text{font-size:13.6px;line-height:1.78;color:var(--ink)}
@@ -163,6 +167,20 @@ body.proof .figops{display:flex}
 .imgmenu button{display:block;width:100%;text-align:left;border:none;background:none;padding:7px 10px;
   font-size:12.5px;color:var(--ink-2);border-radius:5px;cursor:pointer;font-family:inherit}
 .imgmenu button:hover{background:var(--accent-soft);color:var(--accent-2)}
+/* 对应关系选择菜单 */
+.relmenu{position:fixed;z-index:130;background:var(--surface);border:1px solid var(--line);border-radius:8px;
+  box-shadow:0 10px 26px rgba(31,45,36,.18);padding:8px;min-width:230px;max-height:380px;display:flex;flex-direction:column}
+.relmenu-head{font-size:11.5px;color:var(--muted);font-weight:600;padding:2px 6px 8px;border-bottom:1px solid var(--line-2);margin-bottom:6px}
+.relmenu-head span{float:right;color:var(--accent-2)}
+.relmenu-list{overflow:auto;flex:1}
+.relmenu-list button{display:block;width:100%;text-align:left;border:none;background:none;padding:6px 8px;
+  font-size:12.5px;color:var(--ink-2);border-radius:5px;cursor:pointer;font-family:inherit}
+.relmenu-list button:hover,.relmenu-list button.on{background:var(--accent-soft);color:var(--accent-2)}
+.relmenu-list button .rid{font-family:var(--mono);font-weight:600;margin-right:6px}
+.relmenu-new{border:none;background:none;color:var(--accent-2);font-size:12px;padding:8px 6px 4px;
+  cursor:pointer;text-align:left;font-family:inherit;border-top:1px solid var(--line-2);font-weight:600}
+.relmenu-clear{border:none;background:none;color:var(--danger);font-size:12px;padding:4px 6px 2px;
+  cursor:pointer;text-align:left;font-family:inherit}
 /* 裁剪弹层 */
 .crop{position:fixed;inset:0;z-index:140;background:rgba(20,26,22,.74);display:flex;
   align-items:center;justify-content:center;padding:20px}
@@ -207,6 +225,9 @@ body.proof .figops{display:flex}
 .relbar .rel-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .relbar .rel-tags span{border:1px solid var(--line);border-radius:4px;padding:1px 6px;
   font-family:var(--mono);font-size:11px}
+.sub-no{font-size:10.5px;color:var(--accent-2);background:var(--accent-soft);
+  border-radius:3px;padding:1px 6px;display:inline-block;margin-bottom:4px}
+.cellbody+.cellbody{border-top:1px dashed var(--line);padding-top:8px;margin-top:8px}
 .reftext{color:var(--muted);border-left:2px solid var(--warn);padding-left:8px;
   font-style:normal;background:var(--accent-soft);padding:4px 8px;border-radius:3px}
 .rel-panel{margin-top:10px;max-height:340px;overflow:auto;background:var(--paper);
@@ -403,6 +424,24 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
   <div id="imgMenu" class="imgmenu hidden">
     <button type="button" data-img-menu="file">选择文件…</button>
     <button type="button" data-img-menu="paste">从剪贴板粘贴（Ctrl+V）</button>
+  </div>
+  <div id="relMenu" class="relmenu hidden">
+    <div class="relmenu-head">选择对应条目<span id="relMenuRow"></span></div>
+    <div class="relmenu-list" id="relMenuList"></div>
+    <button type="button" class="relmenu-new" id="relMenuNew">＋ 新建条目</button>
+    <button type="button" class="relmenu-clear" id="relMenuClear">清空（本栏无对应）</button>
+  </div>
+  <div id="relFix" class="fix hidden">
+    <div class="fix-panel">
+      <div class="fix-head"><span class="fix-title" id="relFixTitle">校正对应关系</span>
+        <button class="btn ghost" id="relFixClose">关闭</button></div>
+      <div class="fix-sub" id="relFixSub"></div>
+      <div class="fixbody" id="relFixBody"></div>
+      <div class="fix-foot">
+        <button class="btn" id="relFixAllAccept">全部接受</button>
+        <button class="btn" id="relFixAllReject">全部拒绝</button>
+      </div>
+    </div>
   </div>
   <div id="crop" class="crop hidden">
     <div class="crop-panel">
@@ -718,16 +757,18 @@ async function writeMarks(){
   await w.write(serializeMarks(S.chapter)); await w.close();
 }
 // 校对记录：
-//   checks[]  {id,col,at,text}   text 是该栏该条的完整 md 原文（含标题行）
-//   images[]  {id,col,at,items[]} items 是覆盖后的图片列表（[{name,path}]，空数组=全部删除）
+//   checks[]     {id,col,at,text}          text 是该栏该条的完整 md 原文（含标题行）
+//   images[]     {id,col,at,items[]}       items 是覆盖后的图片列表（空数组=全部删除）
+//   relations[]  {row,col,old,new,at}      单元格对应关系修改（row=CSV 行号，col=栏号）
 function parseChecks(text){
-  const out={checks:[],images:[]};
+  const out={checks:[],images:[],relations:[]};
   const m=/(?:^|\n)\s*```json\s*\n([\s\S]*?)\n```/.exec(String(text||''));
   if(!m) return out;
   try{
     const d=JSON.parse(m[1]);
     if(Array.isArray(d.checks)) out.checks=d.checks;
     if(Array.isArray(d.images)) out.images=d.images.filter(x=>x&&x.id!=null&&x.col!=null);
+    if(Array.isArray(d.relations)) out.relations=d.relations.filter(x=>x&&x.row!=null&&x.col!=null);
   }catch(e){}
   return out;
 }
@@ -735,10 +776,11 @@ function serializeChecks(c){
   const cs=c.checks||[];
   const imgs=Object.values(c.imgOverrides||{}).sort((a,b)=>
     cmpKey(a.id,b.id)||(Number(a.col)-Number(b.col)));
+  const rels=c.relOverrides||[];
   const lines=['# 校对记录 · '+c.num+' '+c.title,'',
     '> 本文件记录校对模式下对编号只读栏的修改；原始 md 与原始截图都不被改写，工具按此回显。',
-    '> 顶层 JSON 块：checks[] 记文字修改（col 栏号，text 该条完整 md）；images[] 记图片覆盖（items 为空表示删光）。','',
-    '```json',JSON.stringify({schema:2,chapter:c.dir,checks:cs,images:imgs},null,2),'```','',
+    '> 顶层 JSON 块：checks[] 文字修改；images[] 图片覆盖；relations[] 对应关系修改（写回 relations.md 的 CSV 单元格）。','',
+    '```json',JSON.stringify({schema:3,chapter:c.dir,checks:cs,images:imgs,relations:rels},null,2),'```','',
     '## 文字修改一览',''];
   if(!cs.length) lines.push('（暂无文字修改）');
   else cs.forEach((x,i)=>lines.push(`${i+1}. \`${x.id}\` · 栏 ${x.col} · ${x.at}`));
@@ -746,6 +788,10 @@ function serializeChecks(c){
   if(!imgs.length) lines.push('（暂无图片修改）');
   else imgs.forEach((x,i)=>lines.push(
     `${i+1}. \`${x.id}\` · 栏 ${x.col} · ${x.items.length} 张${x.items.length?'：'+x.items.map(y=>y.name).join('、'):'（已全部删除）'} · ${x.at}`));
+  lines.push('','## 对应关系修改一览','');
+  if(!rels.length) lines.push('（暂无对应关系修改）');
+  else rels.forEach((x,i)=>lines.push(
+    `${i+1}. 行 ${x.row} · 栏 ${x.col} · \`${x.old||'空'}\` → \`${x.new||'空'}\` · ${x.at}`));
   return lines.join('\n')+'\n';
 }
 async function writeChecks(){
@@ -792,13 +838,68 @@ async function resolveFile(base,rel){
   return await h.getFileHandle(decodeURIComponent(parts[parts.length-1]));
 }
 
+// schema 4：CSV 式表格。每行 = 一个显示行；首列行号（隐藏，作审核记录索引），
+// 其余列是各栏条款号。显示时相邻同值单元格合并。
+// 格式：```csv  行号 | 栏标题 | ... \n  1 | 6.3.1 | 7.3.a ... ```
+function parseGrid(text){
+  const m=String(text||'').match(/```csv\s*\n([\s\S]*?)\n```/);
+  if(!m) return null;
+  const lines=m[1].split(/\r?\n/).filter(l=>l.trim());
+  if(!lines.length) return null;
+  const split=l=>l.split(/[|,\t]/).map(x=>x.trim());
+  const head=split(lines[0]);
+  if(head[0].toLowerCase()!=='row'&&head[0]!=='行号') return null;
+  const headers=head.slice(1);
+  const rows=[];
+  for(const ln of lines.slice(1)){
+    const p=split(ln);
+    if(!p[0]) continue;
+    const cells={};
+    // 每个单元格只放一个条款号；一对多等关系靠「多行 + 同值合并」表达，不用同格多值。
+    p.slice(1).forEach((v,i)=>{
+      const one=v.trim();
+      if(one) cells[String(i+1)]=[one];
+    });
+    rows.push({row:p[0],cells,type:'',note:''});
+  }
+  return {schema:4,title:'',columns:headers.map((_,i)=>String(i+1)),
+    headers,rows,unmapped:[]};
+}
+
+// 统一行结构：rows[i].cells = { 栏号: [条目号, ...] }，栏数任意。
+// schema 3 直接读 cells；schema 1/2 的 to/from 按 columns[0]/[1] 转成 cells。
 function parseRelations(text){
+  const grid=parseGrid(text);
+  if(grid) return grid;
   const m=String(text||'').match(/```json\s*([\s\S]*?)```/);
-  if(!m) return {schema:1,relations:[],missing:[]};
-  try{ const d=JSON.parse(m[1]); return {schema:d.schema||1,
-    title:d.title||'', fromCol:d.fromCol||'', toCol:d.toCol||'',
-    relations:d.relations||[], missing:d.missing||[]}; }
-  catch(e){ return {schema:1,relations:[],missing:[]}; }
+  if(!m) return {schema:3,rows:[],unmapped:[],columns:[]};
+  try{
+    const d=JSON.parse(m[1]);
+    const cols=d.columns||[];
+    if(d.schema>=3 && Array.isArray(d.rows)){
+      return {schema:3,title:d.title||'',columns:cols,
+        rows:d.rows.map(r=>({cells:r.cells||{},type:r.type||'',note:r.note||''})),
+        unmapped:d.unmapped||[]};
+    }
+    const toCol=String(d.toCol||cols[0]||'1');
+    const fromCol=String(d.fromCol||cols[1]||'2');
+    const norm=(rows)=>rows.map(r=>{
+      if(r.cells) return {cells:r.cells,type:r.type||'',note:r.note||''};
+      const cells={};
+      cells[toCol]=(r.to||[]).length?r.to:[r.id||''].filter(Boolean);
+      cells[fromCol]=r.from||[];
+      return {cells,type:r.type||'',note:r.note||''};
+    });
+    if(d.schema>=2 && Array.isArray(d.rows)){
+      return {schema:2,title:d.title||'',columns:cols.length?cols:[toCol,fromCol],
+        rows:norm(d.rows),unmapped:d.unmapped||[]};
+    }
+    const rows=norm((d.relations||[]).map(r=>({to:r.to,from:r.from,id:r.id,type:r.type,note:r.note})));
+    return {schema:1,title:d.title||'',
+      columns:cols.length?cols:[toCol,fromCol],toCol,fromCol,rows,
+      relations:d.relations||[],missing:d.missing||[],
+      unmapped:(d.unmapped||d.missing||[]).map(x=>({col:x.col,id:x.id,note:x.note||''}))};
+  }catch(e){ return {schema:3,rows:[],unmapped:[],columns:[]}; }
 }
 
 function applyManifest(meta){
@@ -901,37 +1002,113 @@ async function loadChapter(dir){
   c.checks=ck.checks;                       // 文字校对（每条一段完整 md）
   c.imgOverrides={};                         // 图片校对：key = 条款号|栏号
   for(const x of ck.images) c.imgOverrides[x.id+'|'+x.col]={id:x.id,col:x.col,at:x.at||'',items:x.items||[]};
+  c.relOverrides=ck.relations||[];          // 对应关系校对：key = 行号|栏号
+  // 把关系覆盖套到 CSV 表格的 cells 上（校对期间即时回显，原 relations.md 不改）
+  if(c.relOverrides.length&&c.relations&&c.relations.rows){
+    const ovMap={};
+    for(const x of c.relOverrides) ovMap[x.row+'|'+x.col]=x;
+    for(const r of c.relations.rows){
+      for(const col of Object.keys(r.cells||{})){
+        const ov=ovMap[r.row+'|'+col];
+        if(ov) r.cells[col]=ov.new?[ov.new]:[];
+      }
+    }
+  }
   const colData={};
   for(const col of c.columns){
     const txt=await readText(h,col.file);
     const parsed=(col.heading==='##')?parseAppendix(txt):parseEntries(txt);
     const raws=rawByEntry(txt,col.heading==='##'?2:3);
     const byId={};
-    for(const e of parsed.entries) for(const k of (e.ids||[e.id])) byId[k]=e;
+    for(const e of parsed.entries){
+      byId[e.id]=e;  // 原始标题号（含范围写法 13.1.2～13.1.4）也要可寻址
+      for(const k of (e.ids||[e.id])) byId[k]=e;  // 展开后的叶子号
+    }
     colData[col.num]={byId,raws,sections:parsed.sections||[],meta:parsed.meta||[],parsed};
+  }
+  // 每栏可选编号清单（供校对模式选择对应关系），含展开的叶子号与校对新建条目，去重保序
+  c.colIds={};
+  for(const num of Object.keys(colData)){
+    const ids=[];
+    for(const e of colData[num].parsed.entries) for(const k of (e.ids||[e.id])) if(!ids.includes(k)) ids.push(k);
+    for(const chk of c.checks) if(chk.isNew&&String(chk.col)===String(num)&&!ids.includes(chk.id)) ids.push(chk.id);
+    c.colIds[num]=ids;
   }
   const mainNum=c.columns.length?c.columns[0].num:null;
   const main=colData[mainNum];
   c.meta=main?main.meta:[]; c.sections=main?main.sections:[];
-  c.entries=(main?main.parsed.entries:[]).map(e=>{
-    const cols={};
-    for(const num of Object.keys(colData)){
-      const src=colData[num].byId[e.id];
-      if(!src){ cols[num]=null; continue; }
-      const entry={blocks:src.blocks,images:src.images||[],page:src.page||'',ids:src.ids||[src.id],range:src.id,
-        raw:colData[num].raws[e.id]||'', rawOrig:colData[num].raws[e.id]||''};
-      const chk=(c.checks||[]).find(x=>x.id===e.id&&Number(x.col)===Number(num));
-      if(chk){
-        const p=parseEntryRaw(chk.text);
-        entry.blocks=p.blocks; entry.images=p.images; entry.page=p.page; entry.raw=chk.text;
-      }
-      // 图片校对优先：只要该栏做过增删替，就以覆盖列表为准（原文 md 与原始截图都不动）。
-      const ov=c.imgOverrides[e.id+'|'+num];
-      if(ov) entry.images=(ov.items||[]).slice();
-      cols[num]=entry;
+  // 把某栏某编号组装成可渲染的 entry（套用 check 文字与图片覆盖）
+  const makeEntry=(num,id)=>{
+    let src=colData[num]&&colData[num].byId[id];
+    // 校对新建条目：原文 md 里还没有，从 check.md 的 isNew 记录构造
+    if(!src){
+      const nc=(c.checks||[]).find(x=>x.isNew&&x.id===id&&String(x.col)===String(num));
+      if(nc){ const p=parseEntryRaw(nc.text); src={blocks:p.blocks,images:p.images||[],page:'',ids:[id],title:id}; }
     }
-    return {id:e.id,title:e.title,section:e.section,cols,record:recs[e.id]||''};
-  });
+    if(!src) return null;
+    const entry={id,blocks:src.blocks,images:src.images||[],page:src.page||'',
+      ids:src.ids||[src.id],range:id,title:src.title,
+      raw:colData[num].raws[id]||'', rawOrig:colData[num].raws[id]||''};
+    const chk=(c.checks||[]).find(x=>x.id===id&&Number(x.col)===Number(num));
+    if(chk){
+      const p=parseEntryRaw(chk.text);
+      entry.blocks=p.blocks; entry.images=p.images; entry.page=p.page; entry.raw=chk.text;
+    }
+    const ov=c.imgOverrides[id+'|'+num];
+    if(ov) entry.images=(ov.items||[]).slice();
+    return entry;
+  };
+  // 行定义：有 relations.rows 就按它配对；否则退回同号 join。
+  // rows[i].cells = {栏号:[条目号]} —— 栏数任意，不用 to/from 假设两栏。
+  const rel=c.relations||{rows:[]};
+  const toCol=String(rel.columns&&rel.columns[0]||rel.toCol||mainNum);
+  const rows=rel.rows||[];
+  const mainEntries=main?main.parsed.entries:[];
+  const entryList=[];
+  if(rows.length){
+    const used=new Set();
+    for(const r of rows){
+      const cells=r.cells||{};
+      const cols={};
+      for(const num of Object.keys(colData)){
+        const ids=cells[num]||[];
+        for(const id of ids) used.add(String(num)+'|'+id);
+        cols[num]=(ids||[]).map(id=>makeEntry(num,id)).filter(Boolean);
+      }
+      const tos=cells[toCol]||[];
+      const anchor=tos[0]||Object.values(cells).flat()[0];
+      const a=main&&main.byId[anchor];
+      // schema 4：行号作审核记录索引；旧 schema 用第一栏条目号，保持兼容。
+      const rid=r.row||anchor;
+      entryList.push({id:rid,title:a?a.title:anchor,
+        section:a?a.section:'',cols,record:recs[rid]||'',
+        recIds:tos.slice(),relation:r});
+    }
+    // 未被 relations 覆盖的条目补在末尾，保证不丢（按栏号逐条检查）
+    for(const num of Object.keys(colData)){
+      const cd=colData[num];
+      for(const e of cd.parsed.entries){
+        if(used.has(String(num)+'|'+e.id)) continue;
+        const cols={};
+        for(const n2 of Object.keys(colData)) cols[n2]=[];
+        const arr=makeEntry(num,e.id); cols[num]=arr?[arr]:[];
+        const isMain=String(num)===toCol;
+        const rowId=isMain?e.id:('c'+num+'-'+e.id);
+        entryList.push({id:rowId,title:e.title,section:isMain?e.section:'',cols,
+          record:recs[rowId]||'',recIds:isMain?[e.id]:[],relation:null});
+      }
+    }
+  }else{
+    for(const e of mainEntries){
+      const cols={};
+      for(const num of Object.keys(colData)){
+        const arr=makeEntry(num,e.id); cols[num]=arr?[arr]:[];
+      }
+      entryList.push({id:e.id,title:e.title,section:e.section,cols,
+        record:recs[e.id]||'',recIds:[e.id],relation:null});
+    }
+  }
+  c.entries=entryList;
   c.recordHeader='# 审核记录 · '+c.num+' '+c.title;
   return c;
 }
@@ -1206,9 +1383,13 @@ function syncChips(cell,cur){
     if(b.dataset.status===cur) b.dataset.on='1'; else delete b.dataset.on;
   }
 }
-function cellHead(entry,alt,proof,fix){
+function cellHead(entry,alt,proof,fix,rel){
   const name=entry.title.startsWith(entry.id)?entry.title.slice(entry.id.length).trim():entry.title;
-  return `<div class="head"><span class="no${alt?' alt':''}">${esc(entry.id)}</span>`+
+  // 校对模式下编号可点击，弹出本栏编号下拉选择对应关系
+  const noHtml=rel
+    ? `<button class="no rel-pick${alt?' alt':''}" data-rel-pick data-row="${esc(rel.row)}" data-col="${esc(rel.col)}" title="点击选择对应关系">${esc(entry.id||'空')} ▾</button>`
+    : `<span class="no${alt?' alt':''}">${esc(entry.id)}</span>`;
+  return `<div class="head">${noHtml}`+
     (name?`<span class="tname">${esc(name)}</span>`:'')+
     `<span class="pg">${entry.page?'PDF '+esc(entry.page):''}</span>`+
     (fix?`<button class="proof-fix" data-proof-fix title="查看并接受/拒绝这条校对">校正</button>`:'')+
@@ -1221,41 +1402,59 @@ function hasFix(id,colNum){
   return !!(S.chapter.imgOverrides||{})[id+'|'+colNum];
 }
 // 图片栏：常态隐藏（CSS），有图或校对模式时显示；校对模式额外给「添加图片」入口。
-function imgBar(imgs,page,side){
+function imgBar(imgs,page,side,id){
   const n=(imgs||[]).length;
   const toggle=n?`<button class="btn" data-toggle-img data-n="${n}">原文图 ${n}</button>`:'';
   return `<div class="imgbar">${toggle}`+
     `<button class="btn img-add" data-img-add title="上传图片作为本栏原文图（先暂存 校对图片/，接受后迁入截图目录）">＋ 添加图片</button></div>`+
-    `<div class="figs hidden" data-figs data-side="${esc(side)}" data-page="${esc(page||'')}"></div>`;
+    `<div class="figs hidden" data-figs data-side="${esc(side)}" data-id="${esc(id||'')}" data-page="${esc(page||'')}"></div>`;
+}
+// relations 一对多后 cols[栏号] 是数组；按条目号取其中一个。
+function colEntry(it,colNum,id){
+  const arr=(it&&it.entry&&it.entry.cols||{})[colNum]||[];
+  return arr.find(x=>x.id===id)||arr[0]||null;
 }
 // 一行的检索串：条款号 + 标题 + 所有栏的文字。校对改动或记录变更后要重算。
 function rowSearchText(e){
   let hay=e.id+' '+e.title;
   for(const num of Object.keys(e.cols||{})){
-    const d=e.cols[num]; if(d) hay+=' '+blockText(d.blocks);
+    for(const d of (e.cols[num]||[])) hay+=' '+blockText(d.blocks);
   }
   return hay.toLowerCase();
 }
-// 普通栏 cell：校对模式下右上角带编辑按钮；编辑态直接显示 md 原文文本框。
+// 普通栏 cell：一栏可有多条（relations 一对多）。每条是一个 sub-block。
 function renderCell(e,col,idx){
-  const d=(e.cols||{})[col.num];
-  const editing=S.proof&&S.proofEd&&S.proofEd.id===e.id&&S.proofEd.col===col.num;
-  const fix=S.proof&&hasFix(e.id,col.num);
-  const head=cellHead(e,idx>0,S.proof&&!!d,fix);
-  if(!d) return '<div class="cell"><div class="cellbody">'+head+
-    '<div class="note-missing"><span>本栏无对应内容</span></div></div></div>';
+  const arr=(e.cols||{})[col.num]||[];
+  if(!arr.length){
+    // 空单元格：校对模式下也可点击填值（用「空」作编号占位）
+    const head=S.proof?cellHead({id:'',title:'',page:''},idx>0,true,false,
+      {row:e.id,col:col.num}):'';
+    return '<div class="cell"><div class="cellbody">'+head+
+      '<div class="note-missing"><span>本栏无对应内容</span></div></div></div>';
+  }
+  return '<div class="cell'+(S.proof?' proofable':'')+'">'+
+    arr.map((d,sub)=>renderCellItem(e,col,idx,d,sub,arr.length)).join('')+'</div>';
+}
+function renderCellItem(e,col,idx,d,sub,total){
+  const id=d.id||e.id;
+  // 校对编辑用 id+栏号 定位（一对多时各 sub 的 id 不同，不会冲突）
+  const editing=S.proof&&S.proofEd&&S.proofEd.id===id&&S.proofEd.col===col.num;
+  const fix=S.proof&&hasFix(id,col.num);
+  const relInfo={row:e.id,col:col.num};
+  const head=cellHead({id,title:d.title||e.title,page:d.page},idx>0,S.proof&&!!d,fix,S.proof?relInfo:null);
+  const multi=total>1?'<div class="sub-no">对应 '+(sub+1)+' / '+total+'</div>':'';
   if(editing){
-    return '<div class="cell proofing"><div class="cellbody">'+head+
-      `<textarea class="proof-ta" spellcheck="false" data-num="${col.num}" data-id="${esc(e.id)}"></textarea>`+
+    return '<div class="cellbody proofing">'+multi+head+
+      `<textarea class="proof-ta" spellcheck="false" data-num="${col.num}" data-id="${esc(id)}"></textarea>`+
       '<div class="rec-actions"><button class="btn primary" data-proof-save>完成</button>'+
       '<button class="btn" data-proof-cancel>取消</button><span class="state"></span></div>'+
-      '</div></div>';
+      '</div>';
   }
   const range=(d.ids&&d.ids.length>1)?
     `<div class="note-range">联合说明 · 原书一条覆盖 ${esc(d.ids[0])}～${esc(d.ids[d.ids.length-1])}，本条共用</div>`:'';
-  return '<div class="cell'+(S.proof?' proofable':'')+(fix?' hasfix':'')+'"><div class="cellbody">'+head+range+
-    `<div class="text">${renderBlocks(d.blocks,String(col.num),e.id)}</div>`+
-    imgBar(d.images,d.page,String(col.num))+'</div></div>';
+  return '<div class="cellbody'+(fix?' hasfix':'')+'" data-id="'+esc(id)+'">'+multi+head+range+
+    `<div class="text">${renderBlocks(d.blocks,String(col.num),id)}</div>`+
+    imgBar(d.images,d.page,String(col.num),id)+'</div>';
 }
 function renderRecord(item){
   const rec=item.saved||'',st=statusOf(rec),body=stripStatus(rec);
@@ -1511,52 +1710,57 @@ function cellCtx(el){
   const it=S.byId[row.dataset.id]; if(!it) return null;
   const idx=Array.from(row.querySelectorAll('.cell')).indexOf(cell);
   const col=S.chapter.columns[idx]; if(!col) return null;
-  return {it,col,cell,idx};
+  const body=el.closest('.cellbody');
+  const id=body&&body.dataset.id||it.entry.id;
+  const d=colEntry(it,col.num,id);
+  return {it,col,cell,idx,id,d};
 }
 // 重渲染该栏并自动展开图片，让用户立刻看到结果。
-function refreshImages(it,colNum){
+function refreshImages(it,colNum,id){
   const idx=(S.chapter.columns||[]).findIndex(c=>String(c.num)===String(colNum));
   if(idx<0) return;
   const cell=it.row.querySelectorAll('.cell')[idx]; if(!cell) return;
   cell.outerHTML=renderCell(it.entry,S.chapter.columns[idx],idx);
   const fresh=it.row.querySelectorAll('.cell')[idx];
   if(!fresh) return;
-  const figs=fresh.querySelector('[data-figs]');
-  const d=it.entry.cols[colNum];
+  const d=colEntry(it,colNum,id);
+  const figs=Array.from(fresh.querySelectorAll('[data-figs]')).find(f=>f.dataset.id===(id||''));
   if(figs&&d&&d.images&&d.images.length){
     figs.classList.remove('hidden');
-    const btn=fresh.querySelector('[data-toggle-img]');
+    const btn=figs.parentElement.querySelector('[data-toggle-img]');
     if(btn){ btn.classList.add('on'); btn.textContent='收起原文图'; }
     loadImages(figs,d.images,d.page);
   }
 }
-async function applyImages(it,colNum,items){
-  const key=it.entry.id+'|'+colNum;
+async function applyImages(it,colNum,items,id){
+  const eid=id||it.entry.id;
+  const key=eid+'|'+colNum;
   S.chapter.imgOverrides=S.chapter.imgOverrides||{};
-  S.chapter.imgOverrides[key]={id:it.entry.id,col:colNum,at:new Date().toISOString(),items:items.slice()};
-  const d=it.entry.cols[colNum]; if(d) d.images=items.slice();
+  S.chapter.imgOverrides[key]={id:eid,col:colNum,at:new Date().toISOString(),items:items.slice()};
+  const d=colEntry(it,colNum,eid); if(d) d.images=items.slice();
   await writeChecks();
-  refreshImages(it,colNum);
+  refreshImages(it,colNum,eid);
 }
-async function dropImage(it,colNum,index){
-  const d=it.entry.cols[colNum]; if(!d||!d.images||!d.images[index]) return;
+async function dropImage(it,colNum,index,id){
+  const d=colEntry(it,colNum,id); if(!d||!d.images||!d.images[index]) return;
   if(!confirm('从本栏移除这张图片？\n只改 check.md 的图片列表，原始截图文件不会被删除。')) return;
   const items=d.images.filter((_,i)=>i!==index);
-  try{ await applyImages(it,colNum,items); toast('已移除图片（写入 check.md）'); }
+  try{ await applyImages(it,colNum,items,id); toast('已移除图片（写入 check.md）'); }
   catch(e){ toast('删除失败：'+e.message); }
 }
 // 统一入口：文件选择、剪贴板粘贴、裁剪结果都走这里。
 // forceStem 用于「替换」时保留原图名（默认原名-校对），「添加」时直接用来源文件名。
 async function handleImageBlob(blob,fileName,job,forceStem){
   if(!blob||!job||!S.chapter) return;
-  const it=S.byId[job.id]; if(!it) return;
-  const d=it.entry.cols[job.col]; if(!d) return;
+  const it=S.byId[job.rowId||job.id]; if(!it) return;
+  const eid=job.id;
+  const d=colEntry(it,job.col,eid); if(!d) return;
   const [stemRaw,extRaw]=splitName(fileName||'');
   const ext=extRaw||extFromBlob(blob);
   const stem=stemRaw||('粘贴图-'+stamp());
   if(job.index==null){
     const up=await writeProofImage(blob,stem,ext);
-    await applyImages(it,job.col,(d.images||[]).concat([up]));
+    await applyImages(it,job.col,(d.images||[]).concat([up]),eid);
     toast('已添加图片并写入 check.md');
   }else{
     const old=(d.images||[])[job.index];
@@ -1564,7 +1768,7 @@ async function handleImageBlob(blob,fileName,job,forceStem){
     const oldStem=splitName(old.name||old.path)[0];
     const up=await writeProofImage(blob,forceStem||(oldStem+'-校对'),ext);
     const items=(d.images||[]).slice(); items[job.index]=up;
-    await applyImages(it,job.col,items);
+    await applyImages(it,job.col,items,eid);
     toast('已替换图片并写入 check.md（原图保留）');
   }
 }
@@ -1589,11 +1793,79 @@ $('#imgMenu').addEventListener('click',ev=>{
   else toast('已就绪：按 Ctrl+V 粘贴剪贴板里的图片');
 });
 document.addEventListener('mousedown',ev=>{
-  if($('#imgMenu').classList.contains('hidden')) return;
-  if($('#imgMenu').contains(ev.target)) return;
-  if(ev.target.closest('[data-img-add],[data-img-replace],[data-img-crop]')) return;  // 让按钮自己重开
-  closeImgMenu();
+  if(!$('#imgMenu').classList.contains('hidden')&&!$('#imgMenu').contains(ev.target)&&
+     !ev.target.closest('[data-img-add],[data-img-replace],[data-img-crop]')) closeImgMenu();
+  if(!$('#relMenu').classList.contains('hidden')&&!$('#relMenu').contains(ev.target)&&
+     !ev.target.closest('[data-rel-pick]')) closeRelMenu();
 });
+/* ---------- 对应关系选择：校对模式下点击编号弹出本栏编号清单 ---------- */
+let RELPICK=null;   // {row,col}
+function closeRelMenu(){ $('#relMenu').classList.add('hidden'); RELPICK=null; }
+function openRelMenu(anchor,row,col){
+  if(!S.chapter||!S.proof) return;
+  RELPICK={row,col};
+  const m=$('#relMenu'), list=$('#relMenuList');
+  $('#relMenuRow').textContent='行 '+row+' · 栏 '+col;
+  // 当前值（可能是覆盖后的）
+  const cur=(c=>c?(c.cells[col]||[])[0]||'':'')(
+    (S.chapter.relations.rows||[]).find(r=>String(r.row)===String(row)));
+  const ids=S.chapter.colIds[col]||[];
+  list.innerHTML=ids.map(id=>'<button type="button" data-rel-id="'+esc(id)+'"'+
+    (id===cur?' class="on"':'')+'><span class="rid">'+esc(id)+'</span></button>').join('')||'<div class="rel-hint">本栏无可选编号</div>';
+  list.querySelectorAll('[data-rel-id]').forEach(b=>{
+    b.onclick=()=>setRelOverride(row,col,b.dataset.relId);
+  });
+  const r=anchor.getBoundingClientRect();
+  m.classList.remove('hidden');
+  m.style.left=Math.max(8,Math.min(window.innerWidth-238,r.left))+'px';
+  m.style.top=Math.max(8,Math.min(window.innerHeight-m.offsetHeight-8,r.bottom+6))+'px';
+}
+$('#relMenuClear').onclick=()=>{ if(RELPICK) setRelOverride(RELPICK.row,RELPICK.col,''); };
+$('#relMenuNew').onclick=()=>{
+  if(!RELPICK) return;
+  const col=RELPICK.col;
+  const id=prompt('新建条目编号（该栏原文 md 里尚不存在的编号）：');
+  if(!id) return;
+  const clean=String(id).trim();
+  if(!/^[\w\u4e00-\u9fa5.～~\-]+$/.test(clean)){ toast('编号含非法字符'); return; }
+  const exists=(S.chapter.colIds[col]||[]).includes(clean);
+  if(exists){ toast('该栏已存在编号 '+clean+'，请从列表中选择'); return; }
+  newRelEntry(RELPICK.row,col,clean);
+};
+// 新建条目：写进 check.md 的 checks[]（isNew）并让 relations 覆盖指向它。
+async function newRelEntry(row,col,newId){
+  const c=S.chapter;
+  const lv=c.columns.find(x=>String(x.num)===String(col))?.heading==='##'?'##':'###';
+  const text=lv+' '+newId+'\n\n（待补充内容）\n';
+  // checks[] 里加一条新建记录（覆盖层；接受才写原文 md）
+  c.checks=c.checks.filter(x=>!(x.id===newId&&String(x.col)===String(col)));
+  c.checks.push({id:newId,col,at:new Date().toISOString(),text,isNew:true});
+  // relations 覆盖指向新编号（old 取原始值）
+  const orig=(c.relations.rows||[]).find(r=>String(r.row)===String(row));
+  const old=orig?(orig.cells[col]||[])[0]||'':'';
+  c.relOverrides=c.relOverrides.filter(x=>!(x.row===row&&String(x.col)===String(col)));
+  c.relOverrides.push({row,col,old,new:newId,at:new Date().toISOString()});
+  closeRelMenu();
+  await writeChecks();
+  await reloadChapterKeepProof();
+  toast('已新建条目 '+newId+'（待校正写入原文 md）');
+}
+// 写入 check.md 覆盖层（old 取原始 relations 表格值，不是覆盖后的）
+async function setRelOverride(row,col,newId){
+  if(!RELPICK||!S.chapter) return;
+  const rel=S.chapter.relations;
+  const orig=(rel.rows||[]).find(r=>String(r.row)===String(row));
+  const old=orig?(orig.cells[col]||[])[0]||'':'';
+  const key=row+'|'+col;
+  S.chapter.relOverrides=S.chapter.relOverrides||[];
+  S.chapter.relOverrides=S.chapter.relOverrides.filter(x=>!(x.row===row&&String(x.col)===String(col)));
+  if(newId!==old) S.chapter.relOverrides.push({row,col,old,new:newId,at:new Date().toISOString()});
+  closeRelMenu();
+  await writeChecks();
+  // 映射变了，合并格也变了：原地重开并回到校对模式（check.md 已落盘，安全）
+  await reloadChapterKeepProof();
+  toast(newId?'对应关系已改为 '+newId+'（写入 check.md，待校正）':'已清空对应关系（待校正）');
+}
 // 粘贴：仅在校对模式、且已经指定了目标（点了添加/替换/从剪贴板粘贴）时接管
 document.addEventListener('paste',async ev=>{
   if(!S.proof||!IMGJOB) return;
@@ -1622,14 +1894,14 @@ function closeCrop(){
   CROP=null;
 }
 async function openCrop(ctx,index){
-  const d=ctx.it.entry.cols[ctx.col.num];
+  const d=ctx.d;
   const im=(d&&d.images||[])[index];
   if(!im){ toast('这张图不存在'); return; }
   try{
     const fh=await resolveFile(S.chapter.handle,im.path);
     const file=await fh.getFile();
     const url=URL.createObjectURL(file);
-    CROP={job:{id:ctx.it.entry.id,col:ctx.col.num,index},stem:splitName(im.name||im.path)[0],url,box:null};
+    CROP={job:{id:ctx.id,rowId:ctx.it.entry.id,col:ctx.col.num,index},stem:splitName(im.name||im.path)[0],url,box:null};
     $('#cropImg').src=url;
     $('#cropBox').classList.add('hidden');
     $('#cropSize').textContent='未选择区域（默认整图）';
@@ -1761,13 +2033,22 @@ function replaceSection(text,level,id,newSection){
   if(after.length){ merged.push(''); merged.push(...after); }
   return merged.join(eol);
 }
-async function writeEntrySection(col,id,newSection){
+async function writeEntrySection(col,id,newSection,isNew){
   const fh=await S.chapter.handle.getFileHandle(col.file);
   const text=await (await fh.getFile()).text();
   const level=col.heading==='##'?2:3;
-  const out=replaceSection(text,level,id,newSection);
+  const out=isNew?insertSection(text,level,id,newSection):replaceSection(text,level,id,newSection);
   const w=await fh.createWritable();
   await w.write(out); await w.close();
+}
+// 新建条目：原文里还没有该标题 → 追加到文件末尾（按编号排序插入更理想，但追加最安全）。
+function insertSection(text,level,id,newSection){
+  const src=String(text||'');
+  const eol=src.includes('\r\n')?'\r\n':'\n';
+  const head=new RegExp('^#{'+level+'}\\s+'+escRe(id)+'(?:\\s|$)','m');
+  if(head.test(src)) return replaceSection(text,level,id,newSection);  // 已存在则替换
+  const body=String(newSection||'').replace(/\r/g,'').replace(/\s+$/,'');
+  return src.replace(/\s*$/,'')+eol+eol+body+eol;
 }
 /* ---------- 校正弹层：一项修改一个确认 ---------- */
 let FIXURLS=[];
@@ -1780,8 +2061,8 @@ function closeFix(){
 // 当前待确认项：文字 1 项 + 图片新增/删除各若干
 function fixState(){
   const {it,col}=FIX;
-  const id=it.entry.id;
-  const d=it.entry.cols[col.num];
+  const id=FIX.id||it.entry.id;
+  const d=colEntry(it,col.num,id);
   const chk=(S.chapter.checks||[]).find(x=>x.id===id&&Number(x.col)===Number(col.num));
   const ov=(S.chapter.imgOverrides||{})[id+'|'+col.num];
   const baseImgs=parseEntryRaw(d.rawOrig||'').images;
@@ -1813,7 +2094,7 @@ function renderFix(){
     const rows=diffLines(st.d.rawOrig||'',st.chk.text);
     const nAdd=rows.filter(r=>r.t==='+').length, nDel=rows.filter(r=>r.t==='-').length;
     html+='<div class="fixrow is-text"><div class="rw-main">'+
-      '<div class="rw-t">文字修改</div>'+
+      '<div class="rw-t">'+(st.chk.isNew?'新建条目':'文字修改')+'</div>'+
       '<div class="rw-d">新增 '+nAdd+' 行 · 删去 '+nDel+' 行 · '+
         '<a href="#" data-fix-toggle>展开对比</a></div>'+
       '<div class="rw-diff hidden"><div class="diff">'+diffHtml(st.d.rawOrig||'',st.chk.text)+'</div></div>'+
@@ -1867,20 +2148,20 @@ async function fillFixThumbs(){
 function openFix(ctx){
   const {it,col}=ctx;
   if(!S.chapter) return;
-  const id=it.entry.id;
+  const id=ctx.id||it.entry.id;
   const has=(S.chapter.checks||[]).some(x=>x.id===id&&Number(x.col)===Number(col.num))||
     !!(S.chapter.imgOverrides||{})[id+'|'+col.num];
   if(!has){ toast('这条没有待处理的校对'); return; }
   if(!$('#fix').classList.contains('hidden')) closeFix();
-  FIX={it,col,names:{}};
+  FIX={it,col,id,names:{}};
   $('#fixTitle').textContent='校正 · '+id;
   $('#fix').classList.remove('hidden');
   renderFix();
 }
 // 重新按「md 原文 + 待定文字 + 待定图片」拼出该条显示数据
 function refreshEntryFromSources(it,colNum){
-  const d=it.entry.cols[colNum]; if(!d) return;
-  const id=it.entry.id;
+  const id=FIX&&FIX.id||it.entry.id;
+  const d=colEntry(it,colNum,id); if(!d) return;
   const chk=(S.chapter.checks||[]).find(x=>x.id===id&&Number(x.col)===Number(colNum));
   const ov=(S.chapter.imgOverrides||{})[id+'|'+colNum];
   const base=parseEntryRaw(d.rawOrig||'');
@@ -1904,14 +2185,14 @@ async function doFix(kind,accept,path){
       if(accept){
         // 文字写回时沿用 md 当前的图片行，图片改动留给它自己的确认项
         const section=replaceImages(st.chk.text,mdImgs,col,d.page);
-        await writeEntrySection(col,id,section);
+        await writeEntrySection(col,id,section,st.chk.isNew);
         d.rawOrig=section;
         const first=section.split('\n')[0].replace(/^#+\s*/,'').trim();
         if(first) it.entry.title=first;
       }
       S.chapter.checks=(S.chapter.checks||[]).filter(x=>!(x.id===id&&Number(x.col)===Number(col.num)));
       await writeChecks();
-      toast(accept?'已写入文字修改 → '+col.file:'已拒绝文字修改');
+      toast(accept?(st.chk.isNew?'已新建条目 → '+col.file:'已写入文字修改 → '+col.file):'已拒绝文字修改');
     }else{
       const isAdd=kind==='img-add';
       let item=(isAdd?st.adds:st.dels).find(x=>x.path===path);
@@ -2017,16 +2298,105 @@ $('#fixBody').addEventListener('click',async ev=>{
   const img=ev.target.closest('img.fx-thumb');
   if(img&&img.src) window.open(img.src,'_blank');
 });
+/* ---------- 校正对应关系：逐项接受/拒绝，写回 relations.md 的 CSV 单元格 ---------- */
+function openRelFix(){
+  if(!S.chapter||!S.proof) return;
+  $('#relFix').classList.remove('hidden');
+  renderRelFix();
+}
+function closeRelFix(){ $('#relFix').classList.add('hidden'); }
+function renderRelFix(){
+  const ov=S.chapter.relOverrides||[];
+  $('#relFixSub').textContent='共 '+ov.length+' 项待确认';
+  if(!ov.length){ $('#relFixBody').innerHTML='<div class="fixempty">暂无对应关系改动。</div>'; return; }
+  $('#relFixBody').innerHTML=ov.map((x,i)=>
+    '<div class="fixrow">'+
+      '<div class="rw-main"><div class="rw-t">行 '+esc(x.row)+' · 栏 '+esc(x.col)+'</div>'+
+      '<div class="rw-d"><code>'+esc(x.old||'空')+'</code> → <code class="add">'+esc(x.new||'空')+'</code></div></div>'+
+      '<div class="rw-act">'+
+        '<button class="btn primary mini" data-relfix="accept" data-i="'+i+'">接受</button>'+
+        '<button class="btn mini" data-relfix="reject" data-i="'+i+'">拒绝</button>'+
+      '</div></div>').join('');
+}
+// 修改 relations.md 中 CSV 表格某行某栏的单元格值。
+async function writeRelCell(row,col,newVal){
+  const c=S.chapter;
+  const text=await readText(c.handle,S.relationsFile);
+  const lines=text.split('\n');
+  const ci=lines.findIndex(l=>l.trim().startsWith('```csv'));
+  if(ci<0) throw new Error('relations.md 没有 csv 表格');
+  const end=lines.findIndex((l,k)=>k>ci&&l.trim()==='```');
+  if(end<0) throw new Error('csv 表格未闭合');
+  for(let k=ci+1;k<end;k++){
+    const cells=lines[k].split('|').map(x=>x.trim());
+    if(cells[0]!==String(row)) continue;
+    const idx=Number(col);   // 栏号 1-based → CSV 第 col 列（第0列是行号）
+    if(idx<1||idx>=cells.length) throw new Error('栏号 '+col+' 超出表格列数');
+    cells[idx]=newVal||'';
+    lines[k]=cells.join(' | ');
+    const fh=await c.handle.getFileHandle(S.relationsFile);
+    const w=await fh.createWritable();
+    await w.write(lines.join('\n')); await w.close();
+    return true;
+  }
+  throw new Error('csv 表格里找不到行 '+row);
+}
+async function doRelFix(accept,i,silent){
+  const ov=S.chapter.relOverrides||[];
+  if(i<0||i>=ov.length) return;
+  const x=ov[i];
+  if(accept) await writeRelCell(x.row,x.col,x.new);
+  S.chapter.relOverrides=ov.filter((_,k)=>k!==i);
+  await writeChecks();
+  if(silent) return;
+  renderRelFix();
+  await reloadChapterKeepProof();
+  toast(accept?'已写回 relations.md：行 '+x.row+' 栏 '+x.col:'已拒绝该对应关系改动');
+}
+async function reloadChapterKeepProof(){
+  const dir=S.chapter.dir, ch=S.chapters.find(y=>y.dir===dir);
+  if(ch){ ch.entries=null; delete ch.colIds; }
+  await openChapter(dir,null,'replace');
+  enterProof(true);
+}
+$('#relFixClose').onclick=closeRelFix;
+$('#relFixBody').addEventListener('click',async ev=>{
+  const b=ev.target.closest('[data-relfix]'); if(!b) return;
+  await doRelFix(b.dataset.relfix==='accept',Number(b.dataset.i));
+});
+$('#relFixAllAccept').onclick=async()=>{
+  const n=(S.chapter.relOverrides||[]).length;
+  if(!n) return;
+  for(let i=0;i<n;i++) await doRelFix(true,0,true);
+  renderRelFix(); await reloadChapterKeepProof(); toast('已全部接受 '+n+' 项');
+};
+$('#relFixAllReject').onclick=async()=>{
+  const n=(S.chapter.relOverrides||[]).length;
+  if(!n) return;
+  for(let i=0;i<n;i++) await doRelFix(false,0,true);
+  renderRelFix(); await reloadChapterKeepProof(); toast('已全部拒绝 '+n+' 项');
+};
+function relData(c){
+  const r=c.relations||{rows:[],unmapped:[]};
+  const rows=r.rows||r.relations||[];
+  const unmapped=r.unmapped||r.missing||[];
+  // 栏号以章的 columns 为准，保证任意栏数都正确显示
+  const cols=(c.columns||[]).map(x=>String(x.num));
+  return {r,rows,unmapped,cols,toCol:cols[0]||'1'};
+}
 function renderRelBar(c){
   const bar=$('#relbar');
-  const r=c.relations||{relations:[],missing:[]};
-  if(!r.relations.length && !r.missing.length){ bar.classList.add('hidden'); bar.innerHTML=''; return; }
+  const {r,rows,unmapped}=relData(c);
+  if(!rows.length && !unmapped.length){ bar.classList.add('hidden'); bar.innerHTML=''; return; }
   const kinds={};
-  for(const x of r.relations) kinds[x.type||'one-to-one']=(kinds[x.type||'one-to-one']||0)+1;
+  for(const x of rows) kinds[x.type||'one-to-one']=(kinds[x.type||'one-to-one']||0)+1;
   const tags=Object.keys(kinds).map(k=>'<span>'+esc(k)+' '+kinds[k]+'</span>');
-  if(r.missing.length) tags.push('<span>缺项 '+r.missing.length+'</span>');
-  bar.innerHTML='<b>对应关系</b> · '+esc(r.title||'')+'：'+r.relations.length+' 组'+
+  if(unmapped.length) tags.push('<span>未映射 '+unmapped.length+'</span>');
+  const ncol=rows.length?Object.keys(rows[0].cells||{}).length:0;
+  const nrel=(S.chapter&&S.chapter.relOverrides||[]).length;
+  bar.innerHTML='<b>对应关系</b> · '+esc(r.title||'')+'：'+rows.length+' 组 · '+ncol+' 栏（驱动条目显示）'+
     '<button class="btn ghost" id="relToggle" style="margin-left:10px">展开对应表</button>'+
+    (S.proof?'<button class="proof-fix'+(nrel?' on':'')+'" id="relFixBtn" style="margin-left:6px">校正对应关系'+(nrel?' '+nrel:'')+'</button>':'')+
     '<div class="rel-tags">'+tags.join('')+'</div>'+
     '<div id="relPanel" class="rel-panel hidden"></div>';
   bar.classList.remove('hidden');
@@ -2035,32 +2405,42 @@ function renderRelBar(c){
     if(p.classList.contains('hidden')){ renderRelPanel(c); p.classList.remove('hidden'); $('#relToggle').textContent='收起对应表'; }
     else { p.classList.add('hidden'); $('#relToggle').textContent='展开对应表'; }
   };
+  const rfb=$('#relFixBtn');
+  if(rfb) rfb.onclick=openRelFix;
 }
 
 function renderRelPanel(c){
-  const r=c.relations||{relations:[],missing:[]};
-  const cols=c.columns||[];
-  const label=n=>cols.find(x=>String(x.num)===String(n))?.title||('栏'+n);
+  const {r,rows,unmapped,cols}=relData(c);
+  const label=n=>(c.columns||[]).find(x=>String(x.num)===String(n))?.title||('栏'+n);
   const lines=[];
-  lines.push('<div class="rel-hint">一列对应一组。来源栏条目与目标栏条目互相定位；缺项用占位显示，保证对应完整。</div>');
-  lines.push('<table class="rel-table"><thead><tr><th>组</th><th>'+esc(label(r.fromCol))+'</th><th>'+esc(label(r.toCol))+'</th><th>关系</th></tr></thead><tbody>');
-  for(const x of r.relations){
-    const src=(x.from||[]).map(n=>'<span class="rel-id" data-goto="'+esc(n)+'">'+esc(n)+'</span>').join('、')||'—';
-    const dst=(x.to||[]).map(n=>'<span class="rel-id" data-goto="'+esc(n)+'">'+esc(n)+'</span>').join('、')||'—';
-    lines.push('<tr><td>'+esc(x.id||'')+'</td><td>'+src+'</td><td>'+dst+'</td><td>'+esc(x.type||'one-to-one')+'</td></tr>');
-  }
-  for(const m of r.missing){
-    lines.push('<tr class="rel-missing"><td>缺项</td><td>'+
-      (String(m.col)===String(r.fromCol)?'<span class="rel-ph">— 无对应 —</span>':esc(m.col))+
-      '</td><td>'+(String(m.col)===String(r.toCol)?'<span class="rel-ph">'+esc(m.id)+' 无对应</span>':esc(m.id))+
-      '</td><td>missing'+(m.note?' · '+esc(m.note):'')+'</td></tr>');
+  lines.push('<div class="rel-hint">此表驱动条目显示：一行 = 一组对应，每栏可多条。点条款号定位。</div>');
+  lines.push('<table class="rel-table"><thead><tr><th>组</th>'+
+    cols.map(n=>'<th>'+esc(label(n))+'</th>').join('')+'<th>关系</th></tr></thead><tbody>');
+  rows.forEach((x,i)=>{
+    const cells=x.cells||{};
+    lines.push('<tr><td>'+(i+1)+'</td>'+
+      cols.map(n=>'<td>'+((cells[n]||[]).map(id=>
+        '<span class="rel-id" data-goto="'+esc(id)+'">'+esc(id)+'</span>').join('、')||'—')+'</td>').join('')+
+      '<td>'+esc(x.type||'one-to-one')+'</td></tr>');
+  });
+  for(const m of unmapped){
+    lines.push('<tr class="rel-missing"><td>未映射</td>'+
+      cols.map(n=>'<td>'+(String(m.col)===String(n)?
+        '<span class="rel-ph">'+esc(m.id)+' 无对应</span>':'—')+'</td>').join('')+
+      '<td>'+esc(m.note||'')+'</td></tr>');
   }
   lines.push('</tbody></table>');
   const p=$('#relPanel'); p.innerHTML=lines.join('');
   p.querySelectorAll('[data-goto]').forEach(el=>{
     el.onclick=()=>{
       const id=el.dataset.goto;
-      const row=document.getElementById('r-'+id);
+      let row=document.getElementById('r-'+id);
+      if(!row){
+        // 行号索引下，条款号未必等于 row id；按单元格里的条款号找所在行
+        const hit=(S.items||[]).find(it=>Object.values(it.entry.cols||{})
+          .some(arr=>(arr||[]).some(x=>x.id===id)));
+        if(hit) row=hit.row;
+      }
       if(row){ row.scrollIntoView({block:'center'}); row.classList.add('flash');
         setTimeout(()=>row.classList.remove('flash'),2200); }
       else toast('本页未找到条目 '+id+'（可能属于其他章）');
@@ -2098,7 +2478,8 @@ async function openChapter(dir,focusId,nav='push'){
   $('#imgBtn').textContent='展开全部图'; $('#imgBtn').classList.remove('on');
   $('#search').value=''; $('#stFilter').value='';
   $('#appChapter').style.setProperty('--collen', c.columns.length);
-  $('#gridhead').innerHTML=c.columns.map(x=>'<div>'+esc(x.title)+'</div>').join('')+
+  const heads=c.relations&&c.relations.headers||null;
+  $('#gridhead').innerHTML=c.columns.map((x,i)=>'<div>'+esc(heads&&heads[i]||x.title)+'</div>').join('')+
     '<div>审核记录（Markdown）</div>';
 
   renderRelBar(c);
@@ -2140,6 +2521,7 @@ async function openChapter(dir,focusId,nav='push'){
     return ca.length-cb.length;
   });
   const rendered=new Set();
+  let visualRow=1;  // 节标题与条目行共用的视觉行号（合并格用 span 跨行）
   const ensureSec=(n)=>{
     if(rendered.has(n)||!allNodes.has(n)) return;
     // 先渲染祖先节点
@@ -2159,21 +2541,56 @@ async function openChapter(dir,focusId,nav='push'){
       sec.appendChild(btn);
     }
     sec.appendChild(document.createTextNode(n+(secNames[n]?'  '+secNames[n]:'')));
+    sec.style.gridRow=String(visualRow++);
     rows.appendChild(sec); rendered.add(n);
   };
+  // 计算合并：相邻行同栏的条款号集合完全相同 → 纵向合并（grid-row: span N）。
+  // 合并只影响展示，审核记录仍逐行独立（行号索引）。
+  const relHasGrid=!!(c.relations&&c.relations.schema>=4);
+  const spanOf=(e,col)=>((e.cols||{})[col.num]||[]).map(x=>x.id).join(',');
+  const merges=[];  // merges[i][栏序] = {span, cont:bool}
+  c.entries.forEach((e,i)=>{
+    const m=[];
+    c.columns.forEach((col,j)=>{
+      let span=1,cont=false;
+      if(relHasGrid&&i>0){
+        const prev=c.entries[i-1];
+        // 空值不合并：相邻行都无对应时各自显示「本栏无对应内容」，不强行合并。
+        if(spanOf(prev,col)===spanOf(e,col)&&spanOf(e,col)){
+          let k=i-1; while(k>0&&spanOf(c.entries[k-1],col)===spanOf(e,col)) k--;
+          cont=true;
+        }else{
+          let k=i+1; while(k<c.entries.length&&spanOf(c.entries[k],col)===spanOf(e,col)){span++;k++;}
+        }
+      }
+      m[j]={span,cont};
+    });
+    merges.push(m);
+  });
+  // 显式 grid-row 定位：节标题与条目行共用 visualRow，合并格用 span 跨行。
   let lastSec=null;
-  for(const e of c.entries){
+  c.entries.forEach((e,i)=>{
     for(const n of clauseChain(e.section||'')) ensureSec(n);
     if(e.section&&e.section!==lastSec) lastSec=e.section;
     const row=document.createElement('div'); row.className='row'; row.id='r-'+e.id; row.dataset.id=e.id;
     if(tree) row.dataset.depth=String(clauseChain(e.section||e.id).length);
     row.dataset.search=rowSearchText(e);
-    const cells=c.columns.map((col,idx)=>renderCell(e,col,idx)).join('');
-    row.innerHTML=cells+'<div class="cell rec" data-rec><div class="cellbody"></div></div>';
+    let html='';
+    c.columns.forEach((col,j)=>{
+      const mg=merges[i][j];
+      if(mg.cont) return;  // 被合并：不渲染，主格 span 覆盖
+      let cell=renderCell(e,col,j);
+      let style='grid-row:'+visualRow+(mg.span>1?' / span '+mg.span:'')+';grid-column:'+(j+1);
+      cell=cell.replace(/^<div /, '<div style="'+style+'" ');
+      html+=cell;
+    });
+    html+='<div class="cell rec" style="grid-row:'+visualRow+';grid-column:'+(c.columns.length+1)+'" data-rec><div class="cellbody"></div></div>';
+    row.innerHTML=html;
     rows.appendChild(row);
     const item={entry:e,row,recCell:row.querySelector('[data-rec]>.cellbody'),textarea:null,editing:false,saved:e.record||'',finish:null};
     S.items.push(item); S.byId[e.id]=item; renderRecord(item);
-  }
+    visualRow++;
+  });
   const i=S.chapters.findIndex(x=>x.dir===dir);
   $('#prev').disabled=i<=0; $('#next').disabled=i<0||i>=S.chapters.length-1;
   $('#prev').onclick=()=>i>0&&openChapter(S.chapters[i-1].dir,null,'replace');
@@ -2238,8 +2655,10 @@ $('#rows').addEventListener('click',async ev=>{
   if(toggle){
     const figs=toggle.closest('.cellbody').querySelector('[data-figs]');
     const item=S.byId[toggle.closest('.row').dataset.id];
-    const col=item&&item.entry.cols?item.entry.cols[figs.dataset.side]:null;
-    const imgs=col?col.images:[];
+    const arr=item&&item.entry.cols?item.entry.cols[figs.dataset.side]:null;
+    // 按条目号在该栏数组里定位（relations 一对多时一栏多条）
+    const sub=arr&&arr.find(x=>x.id===figs.dataset.id)||(arr&&arr[0]);
+    const imgs=sub?sub.images:[];
     const open=figs.classList.toggle('hidden')===false;
     toggle.classList.toggle('on',open);
     toggle.textContent=(open?'收起原文图':'原文图 '+toggle.dataset.n);
@@ -2276,7 +2695,7 @@ $('#imgBtn').onclick=()=>{
 function refreshProofUI(){
   if(!S.chapter) return;
   if(S.proofEd){
-    const it=S.byId[S.proofEd.id];
+    const it=S.byId[S.proofEd.rowId||S.proofEd.id];
     const idx=(S.chapter.columns||[]).findIndex(c=>String(c.num)===String(S.proofEd.col));
     const col=(S.chapter.columns||[])[idx];
     if(it&&col){
@@ -2290,19 +2709,9 @@ function refreshProofUI(){
     const cells=it.row.querySelectorAll('.cell');
     (S.chapter.columns||[]).forEach((col,idx)=>{
       const cell=cells[idx]; if(!cell) return;
-      const head=cell.querySelector('.head'); if(!head) return;
-      const d=(it.entry.cols||{})[col.num];
-      const want=!!(S.proof&&d);
-      cell.classList.toggle('proofable',want);
-      const btn=head.querySelector('[data-proof-edit]');
-      if(want&&!btn) head.insertAdjacentHTML('beforeend','<button class="proof-edit" data-proof-edit>编辑</button>');
-      else if(!want&&btn) btn.remove();
-      // 「校正」按钮：只有存在未处理记录的条目才有
-      const needFix=!!(want&&hasFix(it.entry.id,col.num));
-      const fbtn=head.querySelector('[data-proof-fix]');
-      if(needFix&&!fbtn) head.insertAdjacentHTML('afterbegin','<button class="proof-fix" data-proof-fix title="查看并接受/拒绝这条校对">校正</button>');
-      else if(!needFix&&fbtn) fbtn.remove();
-      cell.classList.toggle('hasfix',needFix);
+      // 重建该栏（renderCell 已按 S.proof 输出编辑/校正按钮，支持一栏多条）
+      const tmp=document.createElement('div'); tmp.innerHTML=renderCell(it.entry,col,idx);
+      cell.replaceWith(tmp.firstChild);
     });
     it.recCell=it.row.querySelector('[data-rec]>.cellbody');
     if(it.recCell) renderRecord(it);
@@ -2315,21 +2724,32 @@ function exitProof(){
   document.body.classList.remove('proof');
   $('#proofBtn').classList.remove('on'); $('#proofBtn').textContent='校对模式';
   refreshProofUI();
+  if(S.chapter) renderRelBar(S.chapter);
+}
+function enterProof(silent){
+  if(!S.chapter){ toast('请先进入章节'); return; }
+  if(S.proof) return;
+  S.proof=true;
+  document.body.classList.add('proof');
+  hideMarkbar();
+  $('#proofBtn').classList.add('on'); $('#proofBtn').textContent='退出校对';
+  refreshProofUI();
+  if(S.chapter) renderRelBar(S.chapter);   // 关系条上的「校正对应关系」按钮按 S.proof 显隐
+  if(!silent) toast('校对模式：点编号改对应关系、点「编辑」改原文、点「校正」确认改动');
 }
 $('#proofBtn').onclick=()=>{
   if(!S.chapter){ toast('请先进入章节'); return; }
   if(S.proof) return exitProof();
   const dirty=S.items.some(it=>it.editing&&it.textarea&&it.textarea.value.trim()!==it.saved.trim());
   if(dirty&&!confirm('有正在编辑的核对记录未保存，开启校对模式将放弃这些修改。是否继续？')) return;
-  S.proof=true;
-  document.body.classList.add('proof');   // 图片「替换/删除」按钮只在 body.proof 下显示
-  hideMarkbar();                          // 校对期间标注禁用，浮动条不应残留
-  $('#proofBtn').classList.add('on'); $('#proofBtn').textContent='退出校对';
-  refreshProofUI();
-  toast('校对模式：点条目右上角「编辑」修改原文，完成后写入 check.md');
+  enterProof();
 };
 $('#rows').addEventListener('click',async ev=>{
   if(!S.proof) return;                    // 校对相关分支只在校对模式存在，先短路
+  const relPick=ev.target.closest('[data-rel-pick]');
+  if(relPick){
+    openRelMenu(relPick,relPick.dataset.row,relPick.dataset.col); return;
+  }
   const fixBtn=ev.target.closest('[data-proof-fix]');
   if(fixBtn){
     const ctx=cellCtx(fixBtn); if(!ctx) return;
@@ -2338,13 +2758,13 @@ $('#rows').addEventListener('click',async ev=>{
   const addBtn=ev.target.closest('[data-img-add]');
   if(addBtn){
     const ctx=cellCtx(addBtn); if(!ctx) return;
-    openImgMenu(addBtn,{id:ctx.it.entry.id,col:ctx.col.num,index:null});
+    openImgMenu(addBtn,{id:ctx.id,rowId:ctx.it.entry.id,col:ctx.col.num,index:null});
     return;
   }
   const repBtn=ev.target.closest('[data-img-replace]');
   if(repBtn){
     const ctx=cellCtx(repBtn); if(!ctx) return;
-    openImgMenu(repBtn,{id:ctx.it.entry.id,col:ctx.col.num,index:Number(repBtn.dataset.imgReplace)});
+    openImgMenu(repBtn,{id:ctx.id,rowId:ctx.it.entry.id,col:ctx.col.num,index:Number(repBtn.dataset.imgReplace)});
     return;
   }
   const cropBtn=ev.target.closest('[data-img-crop]');
@@ -2356,7 +2776,7 @@ $('#rows').addEventListener('click',async ev=>{
   const delBtn=ev.target.closest('[data-img-del]');
   if(delBtn){
     const ctx=cellCtx(delBtn); if(!ctx) return;
-    await dropImage(ctx.it,ctx.col.num,Number(delBtn.dataset.imgDel));
+    await dropImage(ctx.it,ctx.col.num,Number(delBtn.dataset.imgDel),ctx.id);
     return;
   }
   const eb=ev.target.closest('[data-proof-edit]');
@@ -2366,11 +2786,13 @@ $('#rows').addEventListener('click',async ev=>{
     const it=S.byId[row.dataset.id];
     const idx=Array.from(row.querySelectorAll('.cell')).indexOf(cell);
     const col=S.chapter.columns[idx]; if(!col||!it) return;
-    if(S.proofEd&&(S.proofEd.id!==it.entry.id||S.proofEd.col!==col.num)){
+    if(S.proofEd&&(S.proofEd.rowId!==it.entry.id||S.proofEd.col!==col.num)){
       toast('请先完成或取消当前正在编辑的条目'); return;
     }
-    const d=(it.entry.cols||{})[col.num]; if(!d) return;
-    S.proofEd={id:it.entry.id,col:col.num};
+    const body=eb.closest('.cellbody');
+    const eid=body&&body.dataset.id||it.entry.id;
+    const d=colEntry(it,col.num,eid); if(!d) return;
+    S.proofEd={id:eid,rowId:it.entry.id,col:col.num};
     const tmp=document.createElement('div'); tmp.innerHTML=renderCell(it.entry,col,idx);
     const fresh=tmp.firstChild; cell.replaceWith(fresh);
     const ta=fresh.querySelector('.proof-ta');
@@ -2396,8 +2818,9 @@ $('#rows').addEventListener('click',async ev=>{
     const it=S.byId[row.dataset.id];
     const idx=Array.from(row.querySelectorAll('.cell')).indexOf(cell);
     const col=S.chapter.columns[idx];
-    const entry={id:it.entry.id,col:col.num};
-    const oldRaw=(it.entry.cols[col.num]||{}).raw||'';
+    const eid=ta.dataset.id||it.entry.id;
+    const entry={id:eid,col:col.num};
+    const oldRaw=(colEntry(it,col.num,eid)||{}).raw||'';
     if(ta.value.trim()===oldRaw.trim()){
       S.proofEd=null;
       const tmp=document.createElement('div'); tmp.innerHTML=renderCell(it.entry,col,idx);
@@ -2406,7 +2829,7 @@ $('#rows').addEventListener('click',async ev=>{
     stateEl.textContent='保存中…';
     try{
       const p=parseEntryRaw(ta.value);
-      const d=it.entry.cols[col.num];
+      const d=colEntry(it,col.num,eid);
       d.blocks=p.blocks; d.images=p.images; d.page=p.page; d.raw=ta.value;
       // 若该栏做过图片校对，图片仍以覆盖列表为准，避免改文字把图片改动冲掉。
       const ov=(S.chapter.imgOverrides||{})[entry.id+'|'+col.num];

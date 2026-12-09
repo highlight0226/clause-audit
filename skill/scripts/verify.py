@@ -95,13 +95,28 @@ def check_chapter(cdir):
     if not ids:
         errs.append('第一栏没解析到任何条目（### 或 ##）')
 
+    # schema 4 CSV 表格：审核记录按行号索引，而非条款号。
+    rec_ids = ids
+    rel_path = os.path.join(cdir, 'relations.md')
+    if os.path.exists(rel_path):
+        rtxt = read_text(rel_path)
+        cm = re.search(r'```csv\s*\n([\s\S]*?)\n```', rtxt)
+        if cm:
+            rec_ids = []
+            for ln in cm.group(1).splitlines():
+                if not ln.strip():
+                    continue
+                first = re.split(r'[|,\t]', ln)[0].strip()
+                if first and first.lower() != 'row' and first != '行号':
+                    rec_ids.append(first)
+
     if record:
         rtext = read_text(os.path.join(cdir, record))
         rids = REC_HEAD.findall(rtext)
-        done = set(ids) & set(rids)
-        if ids and len(done) < len(ids):
+        done = set(rec_ids) & set(rids)
+        if rec_ids and len(done) < len(rec_ids):
             warns.append('审核记录缺 %d 条：%s' % (
-                len(ids) - len(done), ', '.join(sorted(set(ids) - set(rids))[:5])))
+                len(rec_ids) - len(done), ', '.join(sorted(set(rec_ids) - set(rids))[:5])))
         bad = [v for v in STATUS.findall(rtext)
                if v not in ('符合', '不符合', '不适用', '待核实')]
         if bad:

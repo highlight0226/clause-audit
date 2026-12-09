@@ -125,7 +125,39 @@ python clause-audit/skill/scripts/build_md.py --text work/body.md --lines work/l
 
 **统一编号层 `clause_id.py`**（多形式多级）：把编号抽象成「段序列 + 段类型」，段类型支持 `num`（6.2.1）、`alpha`（7.3.a / A.1）、`circled`（①）、`cn`（十二）、`roman`（Ⅳ）、`bracket`（（1）），可任意组合。对外提供 `parse_id / match_id / parse_any / norm_id / compare_id / parent_id / chain_id / is_prefix_id / leaf_ids / expand_id_range / build_tree`。
 
-**对应关系表 `relations.md`**：把引用关系固化成章级文件，与 `annotations.md` 同模式（顶层 JSON 块 + 人可读表格），不参与编号。汇总 md 在检测到任一章有此文件时自动写顶层 `relationsFile: relations.md`。
+**对应关系表 `relations.md`（schema 4 表格驱动显示）**：本质是**一张分栏表格**，以类 CSV 形式逐行存储，显示时**相同单元格合并**（像表格的 rowspan/colspan）：
+
+```markdown
+```csv
+行号 | 要求 | 测试 | 附录
+1 | 6.3.1 | 7.3.a | A.1
+2 | 6.3.2 | 7.3.b | A.1      ← 附录栏与上行同值，显示时合并
+3 | 6.4.2.4.1 | 7.4.2.d | A.2
+4 | 6.4.2.4.2 | 7.4.2.d | A.2   ← 测试栏与上行同值合并；一对二拆成两行
+```
+```
+
+- **行号**（首列）：不显示，作为**审核记录 md 的索引**（`## 行号`）。行 = 核对单元，审核记录逐行独立。
+- **单元格**：**每格只填一个条款号**（原文 md 标题号）。一对多/多对一/多对多一律拆成多行，不写同格多值。
+- **单元格合并**：显示时相邻行同栏同值 → 纵向合并（`grid-row: span N`），只影响展示，不改审核记录。一对多就是"多行 + 某栏合并"。
+- **栏数任意**：表头有多少栏就显示多少栏；不用把 7.3.a 强行映射成 6.3.1 写进 md 标题，各栏保留原始编号。
+- 向后兼容 schema 1/2/3（JSON 块），`parseGrid` 优先识别 `csv` 块。
+
+迁移脚本：`grid_from_relations.py` 把旧 schema 转 CSV 表格，并把审核记录从「条款号索引」迁为「行号索引」：
+
+```bash
+python clause-audit/skill/scripts/grid_from_relations.py --root 拆解/GBT36448-2018 [--dry-run]
+# verify.py 自动按 schema 4 的 CSV 行号核对审核记录
+```
+
+`restore_orig_ids.py` 可从图片链接名还原被映射篡改的标题并重建 relations（旧章迁移用）：
+
+```bash
+python clause-audit/skill/scripts/restore_orig_ids.py --root 拆解/GBT36448-2018 \
+    --map work/letter_map_merged.json [--dry-run]
+```
+
+汇总 md 在检测到任一章有此文件时自动写顶层 `relationsFile: relations.md`。
 
 ```bash
 # 从 refs.json 生成
