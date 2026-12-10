@@ -152,6 +152,15 @@ node tools/push_via_api.mjs              # 正式推送
 
 凭证取自环境变量 `GITHUB_TOKEN`，或 `git credential fill` 中保存的 token。脚本用 Git Data API 逐提交重建，保证本地与远端 SHA 一致；遇到网络重置立即中止，不会改用 `git push`。
 
+**发版流程**：tag 是版本的唯一真相源，前端 `APP_VERSION` 与 README 版本表由脚本自动从 tag 写入，不要再手改。先准备发版提交，再推送：
+
+```bash
+node tools/prepare_release.mjs --tag v1.4.0 --desc "本次主要内容"   # 写入版本号 + README 版本表 + git commit
+node tools/push_via_api.mjs --tag v1.4.0                              # 推送并创建/更新远端 tag
+```
+
+`prepare_release.mjs` 校验 tag 格式（`vX.Y.Z`）、版本递增、工作区干净、`--desc` 必填；`--dry-run` 可预览改动。两条命令都不碰 `git push`，tag 名在两处必须一致。
+
 ## 记录格式
 
 ```markdown
