@@ -219,6 +219,12 @@ body.proof .figops{display:flex}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .meta{margin:0 20px;padding:12px 2px 10px;border-bottom:1px solid var(--line);
   color:var(--muted);font-size:11.5px;line-height:1.75}
+.chapter-figs{margin:18px 20px 24px;padding:14px 0;border-top:1px solid var(--line)}
+.chapter-figs-title{color:var(--muted);font-size:12px;margin-bottom:10px}
+.meta-fig{margin:8px 0}
+.meta-fig figure{margin:6px 0 2px}
+.meta-fig img{max-width:min(860px,100%);max-height:70vh;border:1px solid var(--line);border-radius:6px;display:block}
+.meta-fig figcaption{margin-top:4px;color:var(--muted);font-size:11px}
 .relbar{margin:0 20px;padding:8px 12px;border-bottom:1px solid var(--line);
   background:var(--accent-soft);color:var(--ink-2);font-size:12px;line-height:1.7}
 .relbar b{font-weight:500;color:var(--accent-2)}
@@ -278,6 +284,7 @@ body.proof .figops{display:flex}
 .chip-st:disabled{opacity:.5;cursor:not-allowed;border-color:var(--line);color:var(--muted)}
 .chip-st:disabled[data-on]{background:var(--c);border-color:var(--c);color:#fff;opacity:.85}
 .btn.mini{padding:2px 9px;font-size:11.5px}
+.btn.mini.ref-link{color:var(--accent);padding:2px 8px;text-decoration:none}
 .row>.cell>.cellbody{position:relative}
 .proof-edit{position:absolute;top:10px;right:10px;z-index:2;padding:1px 8px;font-size:11px;
   border:1px solid var(--line);background:var(--surface);border-radius:5px;color:var(--ink-2);cursor:pointer}
@@ -377,8 +384,8 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
     <select id="stdSel" class="stdsel" title="切换标准"></select>
   </div>
   <div class="datarow">
-    <button id="pickBtn" class="btn primary">选择标准目录</button>
-    <span id="dirLabel">选择拆解好的标准目录（如 GB50174-2017）；只需选一次，进入章节不再弹窗</span>
+    <button id="pickBtn" class="btn primary">选择标准目录 / 上级目录</button>
+    <span id="dirLabel">选单个标准目录，或选上级目录（如「拆解」）自动列出其下标准；只需选一次，进入章节不再弹窗</span>
   </div>
   <div class="finder">
     <input id="q" class="q" autocomplete="off" spellcheck="false"
@@ -520,6 +527,8 @@ const pct = (a,b) => b ? a/b*100 : 0;
 const S = { standards:[], manifests:{}, dirHandles:{}, std:'', meta:null, chapters:[], chapter:null,
             items:[], byId:{}, query:'', status:'', searchRows:null, urls:[],
             collapsed:new Set(), treeCache:{},
+            // 上级目录（如「拆解」）句柄：选它进来时只列子目录名，点某个标准才读其汇总 md。
+            parentHandle:null,
             annotationsFile:'annotations.md', proof:false, proofEd:null };
 const CHECK_FILE='check.md';
 const PROOF_IMG_DIR='校对图片';   // 校对期间的图片暂存目录；接受后会迁入正式截图目录
@@ -955,38 +964,117 @@ async function ensureWritable(dirHandle){
   if(p==='prompt') p=await dirHandle.requestPermission(opt);
   if(p!=='granted') throw new Error('需要目录读写权限才能保存核对记录');
 }
+// 选中标准目录 → 读该标准；选中上级目录（如「拆解」）→ 只列子目录名，点某个才读汇总 md。
 async function loadFromDirectory(rootHandle){
   if(!rootHandle) return;
-  let dirHandle=rootHandle, found=await findManifestIn(dirHandle);
-  if(!found){
-    // 选中的可能是上一级（拆解）目录：先试同名子目录，再试唯一的含信息文件子目录。
-    let sub=null;
-    try{ sub=await dirHandle.getDirectoryHandle(rootHandle.name); }catch(e){}
-    if(sub){ const f=await findManifestIn(sub); if(f){ dirHandle=sub; found=f; } }
-    if(!found){
-      for await(const [n,h] of rootHandle.entries()){
-        if(h.kind!=='directory') continue;
-        const f=await findManifestIn(h);
-        if(f){ dirHandle=h; found=f; break; }
-      }
-    }
+  const own=await findManifestIn(rootHandle);
+  if(own){ await registerStandard(rootHandle,own); await switchStandard(own.meta.id||rootHandle.name); return; }
+
+  // 自身不含信息文件 → 当作上级目录：枚举子目录，只按命名约定探测（不读 md 内容）。
+  const found=[];
+  for await(const [n,h] of rootHandle.entries()){
+    if(h.kind!=='directory') continue;
+    try{
+      // 汇总 md 约定与目录同名（GB50174-2017.md 在 GB50174-2017/ 下）。
+      await h.getFileHandle(n+'.md');
+      found.push({name:n,handle:h});
+    }catch(e){ /* 无同名信息文件，跳过 */ }
   }
-  if(!found) throw new Error('所选目录中没有找到标准信息文件（含 JSON 块的 .md，如 GB50174-2017.md）');
+  if(!found.length) throw new Error('所选目录及其子目录中没有找到标准信息文件（含 JSON 块的 .md）');
+  S.parentHandle=rootHandle;           // 保留上级句柄，供链接跳转复用
+  // 重建标准列表（上级目录下的全部标准）
+  S.standards=[]; S.manifests={}; S.dirHandles={};
+  for(const x of found){
+    const id=x.handle.name;            // 目录名即标准 id（GB50174-2017）
+    S.standards.push({id});
+    S.dirHandles[id]=x.handle;         // 子目录句柄来自根句柄枚举，无需再授权
+  }
+  const first=found[0].handle.name;
+  await switchStandard(first);
+  $('#dirLabel').textContent=rootHandle.name+'　·　上级目录　·　'+found.length+
+    ' 个标准　·　切换标准时才读取，进章节无需再选';
+}
+
+// 读某个标准的汇总 md 并注册（懒加载；已注册则跳过）
+async function ensureManifest(id){
+  if(S.manifests[id]) return;
+  let h=S.dirHandles[id];
+  if(!h && S.parentHandle){
+    try{ h=await S.parentHandle.getDirectoryHandle(id); S.dirHandles[id]=h; }catch(e){}
+  }
+  if(!h) throw new Error('标准「'+id+'」尚未授权，请重新选择目录');
+  const found=await findManifestIn(h);
+  if(!found) throw new Error('标准「'+id+'」目录中没有找到信息文件');
+  await ensureWritable(h);
+  found.meta.id=id;
+  S.manifests[id]=found.meta;
+}
+async function registerStandard(dirHandle,found){
   await ensureWritable(dirHandle);
   const id=found.meta.id||dirHandle.name;
   found.meta.id=id;
   S.manifests[id]=found.meta;
   if(!S.standards.some(x=>x.id===id)) S.standards.push({id});
-  S.dirHandles[id]=dirHandle;            // 一次授权，进章节不再弹窗
+  S.dirHandles[id]=dirHandle;
+}
+async function switchStandard(id){
+  await ensureManifest(id);
   setStandard(id);
-  $('#dirLabel').textContent=dirHandle.name+'　·　'+
-    ((found.meta.totals&&found.meta.totals.chapters)||0)+' 章　·　'+found.name+'　·　已授权，进章节无需再选';
 }
 async function ensureDirHandle(){
   const h=S.dirHandles[S.std];
   if(h) return h;
   throw new Error('标准目录尚未授权，请重新点「选择标准目录」');
 }
+
+// ---- 引用标准章：按条目号跳转（开新窗口，不丢当前窗口的审核状态）----
+// 取目标标准的目录句柄：①已加载 ②从上级目录枚举 ③弹一次目录选择框授权
+async function refHandleFor(id){
+  if(S.dirHandles[id]) return S.dirHandles[id];
+  if(S.parentHandle){
+    try{
+      const h=await S.parentHandle.getDirectoryHandle(id);
+      S.dirHandles[id]=h;
+      return h;
+    }catch(e){ /* 上级目录里没有该标准，落到手动授权 */ }
+  }
+  toast('目标标准「'+id+'」未加载，请选择它的目录授权一次');
+  const h=await window.showDirectoryPicker({mode:'readwrite'});
+  S.dirHandles[id]=h;
+  return h;
+}
+async function openRefStandard(id){
+  try{
+    const handle=await refHandleFor(id);
+    const win=window.open(location.href,'_blank');
+    if(!win){ toast('弹窗被浏览器拦截，请允许本页弹出窗口'); return; }
+    // postMessage 握手：子窗口就绪后回传句柄（DirectoryHandle 可结构化克隆）
+    const pending={win,id,handle,timer:null,tries:0,done:false};
+    const send=()=>{
+      if(pending.done || !win || win.closed){ clearInterval(pending.timer); return; }
+      win.postMessage({kind:'clause-audit-load',id,handle},'*');
+      if(++pending.tries>30) clearInterval(pending.timer);
+    };
+    // 子窗口收到后回 clause-audit-ack，本侧停止发送
+    const onAck=e=>{
+      if(e.source!==win || !e.data || e.data.kind!=='clause-audit-ack') return;
+      pending.done=true; clearInterval(pending.timer);
+      window.removeEventListener('message',onAck);
+    };
+    window.addEventListener('message',onAck);
+    pending.timer=setInterval(send,200);  // 等子窗口 message 监听装好后反复发
+    send();
+  }catch(e){ if(e.name!=='AbortError') toast('打开引用标准失败：'+e.message); }
+}
+// 子窗口：收到句柄后加载对应标准（只处理一次）
+let _refLoaded=false;
+window.addEventListener('message',async ev=>{
+  if(_refLoaded || !ev.data || ev.data.kind!=='clause-audit-load') return;
+  _refLoaded=true;
+  if(ev.source) ev.source.postMessage({kind:'clause-audit-ack'},'*');
+  try{ await loadFromDirectory(ev.data.handle); }
+  catch(e){ toast('加载引用标准失败：'+e.message); }
+});
 async function loadChapter(dir){
   const c=S.chapters.find(x=>x.dir===dir);
   if(!c || c.entries) return c;
@@ -1189,7 +1277,7 @@ function renderHome(){
     : '<div class="empty-box">目录页只读取标准信息文件，未加载任何章节内容。点击章节卡片即可按需加载。</div>';
 
   if(!S.chapters.length){
-    $('#cards').innerHTML='<div class="empty-box">请先点「选择标准目录」，选中拆解好的标准目录（如 GB50174-2017）。工具会自动读取目录里的信息文件秒开目录页。</div>';
+    $('#cards').innerHTML='<div class="empty-box">请先点「选择标准目录 / 上级目录」：可选拆解好的单个标准目录（如 GB50174-2017），也可选上级目录（如「拆解」）自动列出其下全部标准。工具自动读取信息文件。</div>';
   }else{
     $('#cards').innerHTML=S.chapters.map(c=>{
       const cs=c.entries?counts(c.entries):null;
@@ -1239,7 +1327,7 @@ function renderHome(){
       openChapter(el.dataset.dir);
     });
   }
-  $('#footer').textContent='纯前端版 · 选一次标准目录即可，进章节不再弹窗；目录页秒开，章节按需读取，结论写回各章的 0 号审核记录。　·　v'+APP_VERSION;
+  $('#footer').textContent='纯前端版 · 选标准目录或上级目录（后者自动列出其下标准），进章节不再弹窗；目录页秒开，章节按需读取，结论写回各章的 0 号审核记录。　·　v'+APP_VERSION;
 }
 async function buildSearchRows(){
   if(S.searchRows) return S.searchRows;
@@ -1462,9 +1550,19 @@ function renderRecord(item){
   item.finish=null;
   if(!item.editing){
     const editBtn=S.proof?'':`<div class="rec-foot"><button class="btn mini" data-edit-row>编辑本条</button></div>`;
+    // 引用标准章：条目号即目标标准号，直接显示跳转按钮（不用额外字段）。
+    // 按钮文字优先取标题里的原文标准号（如 GB/T 985.1），取不到才用条目号。
+    const refLabel=(()=>{
+      let t=String(item.entry.title||'').trim();
+      if(t.startsWith(item.entry.id)) t=t.slice(item.entry.id.length).trim();  // 去掉无空格 id 前缀
+      const m=/(GB(?:\/T)?\s*\d+(?:\.\d+)?(?:\s*[—-]\s*\d{4})?)/.exec(t);
+      return m?m[1].replace(/\s+/g,' '):item.entry.id;
+    })();
+    const refBtn=(!S.proof && S.chapter && S.chapter.display==='refs' && /^[A-Za-z0-9][\w.-]*$/.test(item.entry.id))
+      ? `<div class="rec-foot"><button class="btn mini ref-link" data-ref-id="${esc(item.entry.id)}" title="在新窗口打开该标准（条目号 ${esc(item.entry.id)}）">↗ ${esc(refLabel)}</button></div>` : '';
     const hint=S.proof?'校对模式下审核记录暂时锁定':
       (st?'已标记结论，未填写说明':'未填写 · 点「编辑本条」后可标记结论或写记录');
-    item.recCell.innerHTML=chipsHtml(st,true)+
+    item.recCell.innerHTML=chipsHtml(st,true)+refBtn+
       (body?`<div class="rec-view">${mdToHtml(body)}</div>`:
        `<div class="rec-view"><span class="empty">${hint}</span></div>`)+editBtn;
     item.textarea=null;
@@ -2484,10 +2582,37 @@ async function openChapter(dir,focusId,nav='push'){
 
   renderRelBar(c);
   const box=document.createElement('div');
-  box.className='meta'; box.innerHTML=c.meta.map(m=>'<div>· '+esc(m)+'</div>').join('');
+  box.className='meta';
+  // 章级截图：文件头写「原文截图：[名](路径)（说明）」时，在章节**末尾**单独显示该图。
+  const chapterFigs=[];
+  box.innerHTML=c.meta.map(m=>{
+    const sm=/原文截图：\[([^\]]*)\]\(([^)]+)\)(?:（([^）]*)）)?/.exec(m);
+    if(sm){ chapterFigs.push({path:sm[2],name:sm[1],note:sm[3]||''}); return ''; }
+    return '<div>· '+esc(m)+'</div>';
+  }).join('');
   const rows=$('#rows'); rows.innerHTML='';
   document.querySelectorAll('#appChapter .meta').forEach(x=>x.remove());
   rows.before(box);
+  // 章级截图容器：放在所有条目之后（rows 之后、footer 之前）
+  document.querySelectorAll('#appChapter .chapter-figs').forEach(x=>x.remove());
+  if(chapterFigs.length){
+    const cf=document.createElement('div');
+    cf.className='chapter-figs';
+    cf.innerHTML='<div class="chapter-figs-title">原文截图（整章）</div>';
+    rows.after(cf);
+    for(const f of chapterFigs){
+      (async()=>{
+        const div=document.createElement('div'); div.className='meta-fig';
+        cf.appendChild(div);
+        try{
+          const fh=await resolveFile(c.handle,f.path);
+          const url=URL.createObjectURL(await fh.getFile()); S.urls.push(url);
+          div.innerHTML='<figure><img loading="lazy" src="'+url+'" alt="'+esc(f.name)+'">'+
+            '<figcaption>'+esc(f.name)+(f.note?' · '+esc(f.note):'')+'</figcaption></figure>';
+        }catch(e){ div.textContent='章级截图未找到：'+f.path; }
+      })();
+    }
+  }
   const tree=hasClauseTree(c);
   // 收集所有层级节点：条目自身节 + 节标题 + 条目号的各级父级。
   // 没有实际条目的层级也生成占位行，方便对应与补充。
@@ -2634,7 +2759,15 @@ $('#pickBtn').onclick=async()=>{
     await loadFromDirectory(h);
   }catch(e){ if(e.name!=='AbortError') toast('打开标准目录失败：'+e.message); }
 };
-$('#stdSel').onchange=ev=>setStandard(ev.target.value);
+$('#stdSel').onchange=async ev=>{
+  try{ await switchStandard(ev.target.value); }
+  catch(e){ toast('加载标准失败：'+e.message); ev.target.value=S.std; }
+};
+// 引用标准链接（事件委托：按钮随章节重绘）
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-ref-id]');
+  if(b){ ev.preventDefault(); openRefStandard(b.dataset.refId); }
+});
 $('#q').addEventListener('input',ev=>renderResults(ev.target.value));
 $('#qclear').onclick=()=>{ $('#q').value=''; renderResults(''); $('#q').focus(); };
 document.addEventListener('keydown',ev=>{

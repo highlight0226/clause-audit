@@ -58,7 +58,7 @@ def scan_chapter(cdir):
     return cols, record
 
 
-def check_chapter(cdir):
+def check_chapter(cdir, display=''):
     errs, warns = [], []
     cols, record = scan_chapter(cdir)
     if not cols:
@@ -122,8 +122,8 @@ def check_chapter(cdir):
         if bad:
             errs.append('非法结论值：%s' % ', '.join(sorted(set(bad))))
 
-    # 附录按整表分页，条目没有独立截图，沿用旧版约定不做缺图检查。
-    if guess_heading(main_text) == '###':
+    # 附录按整表分页、引用标准章按标准列表分条目：两者都没有逐条截图，不做缺图检查。
+    if guess_heading(main_text) == '###' and display != 'refs':
         no_img = [i for i in ids if not any(i in l for l in links)]
         if no_img:
             warns.append('%d 条没有截图：%s' % (len(no_img), ', '.join(no_img[:5])))
@@ -187,12 +187,20 @@ def main():
         print('目录不存在：%s' % args.root)
         return 2
 
+    # 带 --index 时读各章 display，引用标准章跳过缺图检查
+    displays = {}
+    if args.index:
+        try:
+            _meta = json.loads(re.search(r'```json\s*\n([\s\S]*?)\n```', read_text(args.index)).group(1))
+            displays = {c.get('dir'): c.get('display', '') for c in _meta.get('chapters', [])}
+        except Exception:
+            pass
     total_err = total_warn = 0
     for name in sorted(os.listdir(args.root)):
         cdir = os.path.join(args.root, name)
         if not os.path.isdir(cdir) or not re.match(r'^\d{2}(?:\.\d{2})?_', name):
             continue
-        errs, warns = check_chapter(cdir)
+        errs, warns = check_chapter(cdir, displays.get(name, ''))
         total_err += len(errs)
         total_warn += len(warns)
         flag = 'ERR ' if errs else ('WARN' if warns else ' OK ')

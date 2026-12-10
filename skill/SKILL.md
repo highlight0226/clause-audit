@@ -48,12 +48,26 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
    # 2. OCR 提取：复用 probe.py 的 lines.json 锚点，按 y 坐标切分到条款
    python ocr_fill.py --lines work/lines.json --pages work/pages \
        --out work/ocr_text.json [--kind body] [--pdf 原文/xxx.pdf --dpi 300]
-   # 3. 填入正文（带 <!-- OCR --> 标记，幂等可重跑，保留截图 + 以截图为准）
+   # 3. 填入正文（纯文本、无行内标记；文件头声明 OCR 来源，幂等可重跑，保留截图 + 以截图为准）
    python fill_ocr.py --root 拆解/<标准号> --text work/ocr_text.json [--columns 1]
    ```
    **装包坑**：`rapid_table` 要 `opencv_python`，与 `rapidocr` 的 `opencv-python-headless` 冲突，所以 `rapidocr` 用 `--no-deps` 装再手动补依赖；不要直接 `pip install rapidocr`（pip 解析会报 ResolutionImpossible）。
 
    `ocr_fill.py` 后端可换 `--backend rapidocr|paddleocr`（有 GPU 用 paddleocr）；`fill_ocr.py` 用 `--map id_map.json` 把 md 编号映射到 OCR 编号（如 `7.3.a→6.3.1`）。**铁律不变**：OCR 填的字是占位正文，尚未逐条核对，关键数字/等级字母按截图校准；校对模式逐条改（check.md 覆盖层，接受才写回）。
+
+   **GB/T 36448 实测参数**（CID 字体全乱码、字母列项多、页面更高）：
+   ```bash
+   # 整页图 144dpi（1191×1684），页脚 y≈777，正文右边界 x≈560
+   ANCHORS=(ch6letters/*-letter-anchors.json)   # 字母列项锚点，必须合并否则 6.2.1.a 等切不出
+   python ocr_fill.py --lines work/lines.json --pages work/pages6 --png-dpi 144 \
+       --footer 770 --x1 560 --extra-anchors "${ANCHORS[@]}" \
+       --fill-from-crops 拆解/GBT36448-2018 --out work/ocr_text.json
+   ```
+   - `--footer` 默认 535 是 GB50174 页脚；GB/T 36448 必须传 770，否则 y>535 的 6.5.1/6.10.x 等被当页脚丢掉。
+   - `--x1` 默认 372；GB/T 36448 正文到 x≈560，不传会切掉右侧。
+   - `--extra-anchors`：字母列项锚点（`letter_items.py` 产出）必须与数字锚点合并，否则 `6.2.1.a` 这类编号只切出父级 `6.2.1`。
+   - `--fill-from-crops`：probe 漏锚点的条款（6.5.1/6.10.x 等）直接 OCR 其**条款截图**补齐，比整页切更准。GB/T 36448 实测 157/157 全覆盖。
+   - 实测 OCR 质量优于公开电子版：45 条公开文字有 9 处疑似错字（穴余/焦装箱/5001x），OCR 填的 157 条仅 1 处格式疑点。
 
 6. **表格处理方式**：若标准含附录整表或正文表格，先用 `table_survey.py` 评估（见「六步流水线」步骤 4 的分支），把每张表的复杂度与 RapidTable 适用性列给用户，由用户逐张决定 A 自动提取 / B 人工整理 / C 保持截图。**不要自动提取表格**——RapidTable 结构识别准但文字填充不可靠。
 
@@ -64,7 +78,7 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
 python proofread_text.py --text work/public_text.json --out work/疑似错字报告.md
 # 方案 A 已填入 md / 方案 D 已填入 md
 python proofread_text.py --root 拆解/<标准号> --source ref  --out work/疑似错字报告.md   # 参考文字行
-python proofread_text.py --root 拆解/<标准号> --source ocr  --out work/疑似错字报告.md   # <!-- OCR --> 正文行
+python proofread_text.py --root 拆解/<标准号> --source ocr  --out work/疑似错字报告.md   # 文件头声明 OCR 的正文段
 # 需要模型参与时导出 prompt（在支持 LLM 的环境跑，或交对话逐条审）
 python proofread_text.py --text work/public_text.json --out ... --llm-prompt work/审稿prompt.txt
 ```
@@ -318,7 +332,7 @@ python clause-audit/skill/scripts/build_index.py --root 标准文件与拆解/�
 
 - `cols=2,1` 决定**本章显示哪几栏及顺序**（不同章节可以不同栏数）；
 - `display=items` 拆分成条目，`display=whole` 整章按整体显示，`display=refs` 为**引用标准章**；
-- **引用标准章不是必须存在的**。若标准里有「规范性引用文件 / 引用标准」这类章节，用 `refs` 标记，并按每条引用标准写一个条目：`### GB50016-2014 建筑设计防火规范`（编号列写不带空格的标准号，正文写标准名称与说明）。审核记录仍是普通的逐条结论，不做目录跳转。
+- **引用标准章不是必须存在的**。若标准里有「规范性引用文件 / 引用标准 / 引用标准名录」这类章节，用 `refs` 标记，并按每条引用标准写一个条目：`### GB50016 GB 50016 建筑设计防火规范`（前半是不带空格的 id，后半是原文标准号与名称；审核记录用 `## GB50016`）。审核记录仍是普通的逐条结论、不写关联字段；界面显示 `↗` 链接可跳到对应标准（详见「与核对工具对接」）。
 - `appendix=yes|no` 覆盖附录判定；不写时沿用「单栏 + `##` 级标题」推断；
 - 出现四级以上编号时自动写 `maxLevel`，前端目录页据此显示可折叠的条款树（点击才按需加载章节，不影响秒开）；三级标准不会多写这个字段。
 
@@ -331,7 +345,7 @@ python clause-audit/skill/scripts/verify.py --root 标准文件与拆解/拆解/
     --index 标准文件与拆解/拆解/GB50174-2017/GB50174-2017.md [--strict]
 ```
 
-查：每章是否有编号栏与 0 号审核记录、链接是否存在、是否有孤儿图、第一栏条数与审核记录是否一致、结论值是否合法、每条是否都挂了图（附录整表栏跳过缺图检查）、`annotations.md` 引用的条款号与栏号是否有效；带 `--index` 时还核对汇总 md 的 columns/record 与目录现状一致。
+查：每章是否有编号栏与 0 号审核记录、链接是否存在、是否有孤儿图、第一栏条数与审核记录是否一致、结论值是否合法、每条是否都挂了图（**附录整表栏 `display=whole` 与引用标准章 `display=refs` 跳过缺图检查**——前者按页切整表、后者按标准列表分条目，都没有逐条截图）、`annotations.md` 引用的条款号与栏号是否有效；带 `--index` 时读取汇总 md 的 `display` 决定跳过哪些章，并核对 columns/record 与目录现状一致。
 
 ## md 格式约定（核对工具依赖，改格式前先看这里）
 
@@ -342,7 +356,11 @@ python clause-audit/skill/scripts/verify.py --root 标准文件与拆解/拆解/
 | 节 | `## 13.1 一般规定` | 插入灰色分隔条 |
 | 条目 | `### 13.1.2` | 一条一行 |
 | 合并说明 | `### 13.1.2～13.1.4` | 范围内每个条款都显示该说明（也认 `、` `~` `-`） |
-| 截图 | `原文截图：[13.1.2.png](1-正文条目_图片/13.1.2.png)（PDF 第 45 页）` | 图片开关 + 页码 |
+| 截图（普通栏 `###`） | `原文截图：[13.1.2.png](1-正文条目_图片/13.1.2.png)（PDF 第 45 页）` | 挂在该条目，图片开关 + 页码 |
+| 截图（整表栏 `##`） | `- [附录A-表A-01.png](1-正文条目_图片/附录A-表A-01.png)（PDF 第 49 页）` | **必须用列表式**；整表栏走 `parseAppendix`，不认 `原文截图：` 行内格式 |
+| 截图（章级共用） | 文件头 `> 原文截图：[名](1-正文条目_图片/名.png)（PDF 第 60 页）` | 写在文件头 `>` 行，由 `openChapter` 渲染到章节**末尾**的 `.chapter-figs`（引用标准章等共用一张/几张整页图时用） |
+
+**三种截图格式不能混用**：普通栏用 `原文截图：` 行内式，整表栏用列表式，章级共用图用文件头 `>` 行。写错格式 → `images` 解析为 0、截图不显示。可用 Node 加载 `web/index.html` 的 `parseEntries`/`parseAppendix` 对每章实跑，比对 md 里图片引用数与解析到的 `images` 数，快速排查（第16章章级图的 `parseEntries` 为 0 是预期，它走章级渲染）。
 | 表题 | `**表 13.2.3-1 直通疏散…**` | 渲染为表题 |
 | 表格 | 标准 md 表格 | 渲染成真表格 |
 | 审核记录 | `## 13.1.2` + `**结论**：符合`（写在 `0-审核记录.md`） | 最右栏结论按钮与统计，唯一可编辑 |
@@ -383,8 +401,11 @@ powershell -Sta -File clause-audit/serve.ps1 -Port 8766 -NoOpen
 `serve.ps1` 是 TcpListener **纯静态文件服务**：只 GET/HEAD，没有 `/api/*`、不上传、不写缓存；源码 ASCII-only（避开 PS 5.1 中文编码坑）。不需要 Python/Node/第三方包。`核对工具静态版/index.html` 是备选纯单页方案（仅 Chrome/Edge）。
 
 - 数据源永远是 md，工具不建库；结论写回 0 号审核记录（如 `0-审核记录.md`），文字标注写回 `annotations.md`，编号只读栏永不写入（UTF-8 无 BOM）。
-- 启动后不自动加载：首页点「选择标准目录」，用 Chrome/Edge 选中 `拆解/<标准号>/`（误选上一级「拆解」也能自动定位）。工具一次授权该目录，自动读同名汇总 md 秒开目录页，进章节**不再弹窗**、按需读该章文件。
+- 启动后不自动加载：首页点「选择标准目录 / 上级目录」，用 Chrome/Edge 选两种入口之一：
+  - **单标准目录** `拆解/<标准号>/`：加载该标准，行为同前；
+  - **上级目录** `拆解/`：自动列出其下所有含同名信息文件的标准（只列目录名，点某个才读汇总 md，懒加载）。一次授权，进章节**不再弹窗**。
 - **加载入口必须是目录，不能是单个 md 文件**：`showOpenFilePicker()` 只授权该文件，读不到同目录的正文/截图，也写不回核对记录，进章节必然二次授权——这是浏览器安全限制。
+- **引用标准章链接**（`display=refs`）：条目号即链接目标，审核记录**不写任何字段**。条目号必须**不带空格**（`parseRecord` 的 `/^##\s+(\S+)\s*$/` 只认无空格 id）；标准号带空格/斜杠时，写 `### GB50016 GB 50016 建筑设计防火规范`——前半是无空格 id（`GB50016`，链接与审核记录索引用）、后面是原文标准号与名称（显示用）。按钮文字从标题里自动提取原文标准号（如 `↗ GB 50016`）。点击在新窗口打开目标标准（`window.open` + postMessage `clause-audit-load` 传目录句柄，当前窗口审核不丢）：已加载→直接用句柄；上级入口进来→从 `S.parentHandle` 取子目录句柄；单标准入口且未加载→弹一次目录选择框授权。新会话需重新授权（浏览器不持久化句柄）。整章共用的整页截图写在文件头 `> 原文截图：`，显示在章末。
 - 右上角「换标准」只在当前页面会话保存历史，重启清空；不写 `config.json`。
 - 工具文件夹可单独复制给别人，目标机只需 Windows 自带 PowerShell 5.1+ 和 Chrome/Edge；`runtime/` 已移除。
 
@@ -394,7 +415,7 @@ powershell -Sta -File clause-audit/serve.ps1 -Port 8766 -NoOpen
 - `build_index.py` 已生成 `schema: 2` 的同名汇总 md，且与拆解目录现状一致（可 `--stdout` 生成后与现有文件 diff 确认）；
 - 各文件 schema 对齐：汇总 md `schema:2`、relations 表格 `schema:4`（CSV 块）、check.md `schema:3`（若有校对）、`relations.md` 行号与 0 号审核记录 `## 行号` 一一对应；
 - 第一栏条数 = 0 号审核记录条数（GB 50174 为 254，含附录 12 个分部）；
-- 普通栏每条都有截图，跨页条目有 `_p1/_p2`（附录整表栏按页切图，不要求逐条截图）；
+- 普通栏每条都有截图，跨页条目有 `_p1/_p2`（附录整表栏 `display=whole` 按页切图、引用标准章 `display=refs` 用章级共用图，都不要求逐条截图）；
 - 开工前六项配置已与用户确认，栏目数量与排列与汇总 md 的 columns 一致；
 - 抽查 5 条：截图首行是条款号、末行不是半句、无相邻条款残留；
 - 强条数量与发布公告一致。

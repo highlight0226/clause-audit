@@ -8,7 +8,7 @@ proofread_text.py —— 生成「疑似错字报告」（只报告，不改原�
 
 两种文字来源：
   - --text work/public_text.json       方案 A（{编号:正文} JSON）
-  - --root 拆解/<标准号> --source ocr  方案 D（md 里 <!-- OCR --> 正文行）
+  - --root 拆解/<标准号> --source ocr  方案 D（md 文件头有 OCR 说明，提取编号后、截图行前的正文段）
   - --root 拆解/<标准号> --source ref  方案 A 已填入（md 里「参考文字：」行）
 
 检测规则（可扩充 DICT）：
@@ -68,15 +68,31 @@ def load_text(args):
             if not fn.endswith('.md'):
                 continue
             lines = open(os.path.join(cdir, fn), encoding='utf-8').read().split('\n')
-            cur = None
-            for ln in lines:
-                m = re.match(r'^#{2,4}\s+(\S+)', ln)
-                if m:
-                    cur = m.group(1)
-                if args.source == 'ocr' and ln.startswith('<!-- OCR -->'):
-                    out.append((name + '/' + fn + ':' + str(cur), ln[len('<!-- OCR -->'):]))
-                elif args.source == 'ref' and ln.startswith('参考文字：'):
-                    out.append((name + '/' + fn + ':' + str(cur), ln[len('参考文字：'):]))
+            if args.source == 'ocr':
+                # OCR 正文为纯文本、无行内标记：靠文件头说明识别，取编号后、截图行前的正文段
+                if not any('正文由 OCR 自动填字' in x for x in lines[:8]):
+                    continue
+                for i, ln in enumerate(lines):
+                    m = re.match(r'^#{2,4}\s+(\S+)', ln)
+                    if not m:
+                        continue
+                    j = i + 1
+                    while j < len(lines) and not re.match(r'^#{2,4}\s+\S+', lines[j]):
+                        j += 1
+                    block = lines[i + 1:j]
+                    shot = next((k for k, x in enumerate(block) if x.startswith('原文截图：')), len(block))
+                    seg = [x for x in block[:shot] if x.strip() and not x.startswith('>')]
+                    seg = [x[len('<!-- OCR -->'):] if x.startswith('<!-- OCR -->') else x for x in seg]
+                    if seg:
+                        out.append((name + '/' + fn + ':' + m.group(1), '\n'.join(seg)))
+            else:
+                cur = None
+                for ln in lines:
+                    m = re.match(r'^#{2,4}\s+(\S+)', ln)
+                    if m:
+                        cur = m.group(1)
+                    if ln.startswith('参考文字：'):
+                        out.append((name + '/' + fn + ':' + str(cur), ln[len('参考文字：'):]))
     return out
 
 
@@ -87,9 +103,11 @@ def check(num, text):
         if bad in text:
             hits.append((bad, good, why))
     # 未被词典命中的异常单位才提示，避免 5001x 被词典和规则重复标记
-    dict_hits = ' '.join(b for b, _, _ in DICT if b in text)
-    m = UNIT_ISSUE.search(text.replace(dict_hits, '') if dict_hits else text)
-    if m and not any(x in m.group() for x in ('5001x', '501x')):
+    rest = text
+    for b, _, _ in DICT:
+        rest = rest.replace(b, '')   # 逐个剔除词典命中，不能拼成组合串整体替换
+    m = UNIT_ISSUE.search(rest)
+    if m:
         hits.append((m.group(), '检查单位写法（如 lx）', '量纲疑点'))
     # 标准号里的「一」误代破折号：GB/T 2887一2011 → GB/T 2887—2011
     for m in re.finditer(r'GB\s*[/／]\s*T?\s*\d+\s*一\s*\d{4}', text):
@@ -147,7 +165,7 @@ def main():
              '| 编号 | 原文片段 | 疑似问题 | 建议 | 依据 | 确认? |',
              '|---|---|---|---|---|---|']
     for num, text, hits in flagged:
-        snippet = text[:60] + ('…' if len(text) > 60 else '')
+        snippet = re.sub(r'\s+', ' ', text[:60]).strip() + ('…' if len(text) > 60 else '')
         for bad, good, why in hits:
             lines.append('| %s | %s | `%s` | %s | %s |  |' % (num, snippet, bad, good, why))
     lines += ['', '## 说明', '',

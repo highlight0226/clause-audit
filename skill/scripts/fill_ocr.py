@@ -9,7 +9,8 @@ fill_ocr.py —— 把 OCR 提取的文字填入 md 正文行（自动填字）�
     校对模式可逐条修正（check.md 覆盖层接受后才写回正文）。
 
 填入位置：### <编号> 之后、原文截图行之前；幂等重跑（先清旧 OCR 正文）。
-标注：正文行用 <!-- OCR --> 前缀标记，便于识别与清除；文件头加说明。
+正文为纯文本，不加任何行内标记；靠文件头的说明行识别这是 OCR 填入的文件，
+重跑时清除「编号行后、截图行前」的正文段再重填。以截图为准的提醒放在文件头。
 
 用法：
   python fill_ocr.py --root 拆解/GBT36448-2018 --text work/ocr_text.json \
@@ -21,7 +22,6 @@ import os
 import re
 
 HEAD = re.compile(r'^(#{2,4})\s+(\S+)')
-MARK = '<!-- OCR -->'
 NOTE = '> 正文由 OCR 自动填字，**尚未逐条核对，以截图为准**；校对模式可逐条修正'
 
 
@@ -30,30 +30,17 @@ def fill(path, textmap, idmap):
         return 0
     src = open(path, encoding='utf-8').read()
     lines = src.split('\n')
-
-    # 幂等：删除旧的 OCR 正文行（以 MARK 开头的行 + 其后紧跟的空行之一）
-    cleaned = []
-    skip_blank = False
-    for ln in lines:
-        if ln.startswith(MARK):
-            skip_blank = True
-            continue
-        if skip_blank and ln == '':
-            skip_blank = False
-            continue
-        skip_blank = False
-        cleaned.append(ln)
-    lines = cleaned
+    was_ocr = NOTE in src   # 文件头有说明 = 这是 OCR 填入的文件，重跑要先清旧正文
 
     # 文件头加说明（幂等）
-    if NOTE not in src and any(k in textmap for k in textmap):
+    if not was_ocr and any(k in textmap for k in textmap):
         for i, ln in enumerate(lines):
             if ln.startswith('# '):
                 lines.insert(i + 1, '')
                 lines.insert(i + 2, NOTE)
                 break
 
-    # 逐条填入：### <id> 后、截图行前插入 OCR 正文
+    # 逐条处理：清掉「编号行后、截图行前」的旧正文段，再插入新正文
     out, i, filled = [], 0, 0
     while i < len(lines):
         out.append(lines[i])
@@ -67,12 +54,38 @@ def fill(path, textmap, idmap):
         while j < len(lines) and not HEAD.match(lines[j]):
             j += 1
         block = lines[i + 1:j]
-        if key in textmap and textmap[key].strip() and not any(x.startswith(MARK) for x in block):
-            pos = next((k for k, x in enumerate(block) if x.startswith('原文截图：')), len(block))
+
+        # 定位截图行；清除其前的正文段（保守：只删非空且不是截图/元信息的连续段）
+        shot = next((k for k, x in enumerate(block) if x.startswith('原文截图：')), len(block))
+        if was_ocr and shot > 0:
+            # 从后往前删掉截图行之前的所有非空文本段（OCR 正文），保留空行结构由后续重建
+            newblock = []
+            for x in block[:shot]:
+                if x.startswith('<!-- OCR -->'):
+                    continue   # 旧版标记行（兼容：首次去掉标记时重跑会清掉）
+                if x.strip() and not x.startswith('>') and not x.startswith('<!--'):
+                    continue   # 旧 OCR 正文（纯文本）
+                newblock.append(x)
+            block = newblock + block[shot:]
+            # 去掉 block 开头因清正文残留的多余空行
+            while block and not block[0].strip():
+                block.pop(0)
+
+        if key in textmap and textmap[key].strip():
+            shot = next((k for k, x in enumerate(block) if x.startswith('原文截图：')), len(block))
             text = textmap[key].strip()
-            block.insert(pos, MARK + text)
-            block.insert(pos + 1, '')
-            filled += 1
+            # 去掉正文开头重复的条款号（"6.10.1\n正文" 或 "6.3.1 正文"）；列项标记 a）保留
+            first, sep, rest = text.partition('\n')
+            if sep and re.fullmatch(re.escape(key), first.strip()):
+                text = rest.strip()
+            else:
+                mnum = re.match(r'^' + re.escape(key) + r'\s+(.+)$', text, re.S)
+                if mnum:
+                    text = mnum.group(1).strip()
+            if text:
+                block.insert(shot, text)
+                block.insert(shot + 1, '')
+                filled += 1
         out.extend(block)
         i = j
     open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
