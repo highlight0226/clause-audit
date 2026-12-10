@@ -124,7 +124,15 @@ def check_chapter(cdir, display=''):
 
     # 附录按整表分页、引用标准章按标准列表分条目：两者都没有逐条截图，不做缺图检查。
     if guess_heading(main_text) == '###' and display != 'refs':
-        no_img = [i for i in ids if not any(i in l for l in links)]
+        def has_img(i):
+            if any(i in l for l in links):
+                return True
+            # 字母列项条目（6.2.a）：按约定共用父条款（6.2）的截图
+            m = re.fullmatch(r'(\d+(?:\.\d+)*)\.[a-z]', i)
+            if m and any(m.group(1) in l for l in links):
+                return True
+            return False
+        no_img = [i for i in ids if not has_img(i)]
         if no_img:
             warns.append('%d 条没有截图：%s' % (len(no_img), ', '.join(no_img[:5])))
 

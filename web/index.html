@@ -617,8 +617,13 @@ function foldedForEntry(e){
 }
 // 只有出现三级以上节号（如 6.2.2）才需要树；三级标准保持原来的平铺样式。
 function hasClauseTree(c){
+  // 跨章合并的章（如技术要求 6.x + 试验方法 7.x）虽只有二级节号，也要开树，
+  // 让每个原文章的节标题各自可折叠。
+  const tops=new Set((c.entries||[]).map(e=>String(e.id||'').split('.')[0]).filter(Boolean));
+  const multiChapter=tops.size>1;
   return (c.sections||[]).some(s=>clauseChain(s.num).length>2) ||
          (c.entries||[]).some(e=>clauseChain(e.id).length>3) ||
+         multiChapter ||
          !!(c.relations&&c.relations.relations&&c.relations.relations.length);
 }
 function applySectionFolds(){
@@ -1255,10 +1260,16 @@ function renderHome(){
   $('#appChapter').classList.add('hidden');
   $('#appHome').classList.remove('hidden');
   const sel=$('#stdSel');
-  sel.innerHTML=S.standards.length?S.standards.map(x=>`<option value="${esc(x.id)}"${x.id===S.std?' selected':''}>${esc(x.id)}</option>`).join(''):'<option value="">（未发现标准）</option>';
+  // 已加载的标准（manifests 里有汇总 md）显示「编号 · 中文名」；未加载的仍只显示编号，
+  // 避免列举上级目录时为每个标准多读一次 md。切到某个标准后 renderHome 会重渲染，中文名随之出现。
+  const stdLabel=id=>{
+    const title=S.manifests[id]&&S.manifests[id].title;
+    return title?id+' · '+title:id;
+  };
+  sel.innerHTML=S.standards.length?S.standards.map(x=>`<option value="${esc(x.id)}"${x.id===S.std?' selected':''}>${esc(stdLabel(x.id))}</option>`).join(''):'<option value="">（未发现标准）</option>';
   sel.disabled=!S.standards.length;
-  $('#stdName').textContent=S.std||'未找到拆解目录';
-  document.title=(S.std?S.std+' · ':'')+'条文核对工具 · 前端版';
+  $('#stdName').textContent=S.std?stdLabel(S.std):'未找到拆解目录';
+  document.title=(S.std?stdLabel(S.std)+' · ':'')+'条文核对工具 · 前端版';
 
   const t=(S.meta&&S.meta.totals)||{};
   const total=Number(t.entries||0), notes=Number(t.notes||0);

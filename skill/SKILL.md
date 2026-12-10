@@ -35,8 +35,27 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
    - 方案 B：保持纯截图骨架，不填文字，核对时逐图看原文；
    - 方案 C：换一个文字层可读的源文件（官方可复制文本、其他渠道 PDF）；
    - 方案 D：**OCR 自动填字**（`ocr_fill.py` + `fill_ocr.py`）——把 OCR 识别的文字作为正文内容填入，用于文字层乱码时替代 / 正确率高时预校正，仍以截图为准、校对模式逐条修正。
+   - 方案 E：**从 ima 知识库取正文**（ima connector）——文字层 CID 乱码、且标准已存进 ima 时优先选。ima 服务端解析的正文通常比本地 OCR 更完整（表格/公式/条款结构保留好），但仍是「参考文字」，关键数值按截图核。
+
+   **文字层不可用时的方案优先顺序**（按文字质量 + 获取成本 + 可靠性排序，供询问用户时作推荐依据）：
+
+   0. **探测文字层**：可读则直接用，不进入任何方案（GB 50174 属此类）。不可读（CID 乱码/扫描页）才从下面选。
+   1. **E · ima 正文**：标准在 ima 且库可读时首选——最快最完整，表格/公式/结构保留好；库「限制导出」读不到时顺延。
+   2. **A · 公开电子版**：与 E 同类（现成好文字），只是来源不在 ima；填前跑错字初筛。
+   3. **D · 本地 OCR**：随时可做、可复现，兜底可靠。实测 GB/T 36448 的 OCR 157 条仅 1 处格式疑点，反而优于公开电子版（45 条 9 处错字）——所以它是可靠的第三顺位，不是最差。
+   4. **B · 纯截图骨架**：都不行时的保守选择，不填文字、逐图核对，工作量最大。
+   - **C · 换源文件是横切方案**：不占固定顺位；任何时候拿到文字层可读的官方 PDF，直接回到第 0 步，质量最高，但依赖能否找到。
+   - **铁律不变**：无论哪个来源，关键数值/A-B-C 等级字母/限值都以截图为准，来源优先级只决定文字填得多快多准，不决定最终判定。
 
    用户选定后再继续。选定 A 时，把参考文字单独存成 `work/public_text.json`（编号→正文），用 `fill_reftext.py --root ... --text ...` 填入；只填第一栏（要求），第二栏因编号对齐但内容是测试/说明，填同一份文字会误导。
+
+   **方案 E（ima 正文）流程**：
+   1. 用 ima 的「查库 → 查内容 → 读内容」链路：`get_knowledge_base_list` 找知识库 → `search_knowledge_chunk_pro` 按标准号定位条目拿 `media_id` → `fetch_media_content` 读完整正文。**注意**：部分知识库「限制导出」，MCP 读不到正文（报"该文件获取失败"），此时退回方案 D；能读的库再继续。
+   2. 把正文落盘到 `work/ima_fulltext.md`（保留 `#`/`##`/`###` 标题与表格），再按标准实际情况选用：
+      - 若章节结构与原书一致 → 用 `build_md.py --text work/ima_fulltext.md ...` 直接生成（同方案 A）；
+      - 若有跨章合并/错位分节等复杂结构 → 参照 `GBT41783-2022/work/build_compose.py` 写配置化组装脚本（按章节 JSON 指定条款号与拆分规则）。
+   3. 无论哪种，文首标注「正文来自 ima 电子版参考文字，以截图为准」，校对模式可逐条修正。
+   - **ima 只能取文字，不能下载 PDF**：MCP 没有下载接口、客户端也不保证缓存原文件；原文 PDF 仍需用户手动导出放到 `原文/`。但正文这一步省掉了 OCR，且 ima 表格/公式质量高（GBT41783 实测 12 张表完整带入）。
 
    **方案 D（OCR 自动填字）流程**：
    ```bash
@@ -167,7 +186,7 @@ python clause-audit/skill/scripts/crop.py --lines work/lines.json --pages work/p
 
 **4. 生成 md**
 
-> **分支② 文字来源（本步之前）**：按确认项 5 的决定——文字层可读直接用；选 A 用 `fill_reftext.py` 填参考文字；选 D 用 `ocr_fill.py`+`fill_ocr.py` 自动填字。命令见「执行前确认」的方案 D。
+> **分支② 文字来源（本步之前）**：按确认项 5 的决定——文字层可读直接用；选 A 用 `fill_reftext.py` 填参考文字；选 D 用 `ocr_fill.py`+`fill_ocr.py` 自动填字；选 E 从 ima 读正文落盘到 `work/ima_fulltext.md` 再组装。命令见「执行前确认」的方案 D / E。
 
 ```bash
 python clause-audit/skill/scripts/build_md.py --text work/body.md --lines work/lines.json \
@@ -398,7 +417,7 @@ clause-audit/start.bat             # 零安装：Windows PowerShell + web/ 静�
 powershell -Sta -File clause-audit/serve.ps1 -Port 8766 -NoOpen
 ```
 
-`serve.ps1` 是 TcpListener **纯静态文件服务**：只 GET/HEAD，没有 `/api/*`、不上传、不写缓存；源码 ASCII-only（避开 PS 5.1 中文编码坑）。不需要 Python/Node/第三方包。`核对工具静态版/index.html` 是备选纯单页方案（仅 Chrome/Edge）。
+`serve.ps1` 是 TcpListener **纯静态文件服务**：只 GET/HEAD，没有 `/api/*`、不上传、不写缓存；源码 ASCII-only（避开 PS 5.1 中文编码坑）。不需要 Python/Node/第三方包。前端就是 `web/index.html` 单文件（内联 CSS/JS，仅 Chrome/Edge）。
 
 - 数据源永远是 md，工具不建库；结论写回 0 号审核记录（如 `0-审核记录.md`），文字标注写回 `annotations.md`，编号只读栏永不写入（UTF-8 无 BOM）。
 - 启动后不自动加载：首页点「选择标准目录 / 上级目录」，用 Chrome/Edge 选两种入口之一：
