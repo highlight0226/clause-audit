@@ -14,12 +14,14 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
 ├── clause-audit/                工具本体：serve.ps1 + web/ + skill/
 │   └── skill/                   本 skill（scripts/ 为六步流水线）
 └── 标准文件与拆解/
-    ├── 原文/GB50174-2017.pdf     原件，保留不动
+    ├── 原文/
+    │   ├── 已拆解/GB50174-2017.pdf   已拆标准原件，保留不动
+    │   └── 待拆解/GBTxxxxx-YYYY.pdf  待拆标准（命名去斜杠）
     └── 拆解/GB50174-2017/        拆解产物，每章一个目录
         └── GB50174-2017.md       标准信息汇总（schema 2，build_index.py 生成）
 ```
 
-新增一本标准：把 PDF 放 `原文/`，先按下面的「执行前确认」和用户定好栏目，再拆解到 `拆解/<标准号>/`，最后跑 `build_index.py` 生成同名汇总 md；工具一次选标准目录即可识别，无需改代码。
+新增一本标准：把 PDF 放 `原文/待拆解/`（命名去斜杠，如 `GBT41783-2022.pdf`），先按下面的「执行前确认」和用户定好栏目，再拆解到 `拆解/<标准号>/`，最后跑 `build_index.py` 生成同名汇总 md 并把原件移到 `原文/已拆解/`；工具一次选标准目录即可识别，无需改代码。
 
 ## 执行前确认（必须先做）
 
@@ -55,7 +57,7 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
       - 若章节结构与原书一致 → 用 `build_md.py --text work/ima_fulltext.md ...` 直接生成（同方案 A）；
       - 若有跨章合并/错位分节等复杂结构 → 参照 `GBT41783-2022/work/build_compose.py` 写配置化组装脚本（按章节 JSON 指定条款号与拆分规则）。
    3. 无论哪种，文首标注「正文来自 ima 电子版参考文字，以截图为准」，校对模式可逐条修正。
-   - **ima 只能取文字，不能下载 PDF**：MCP 没有下载接口、客户端也不保证缓存原文件；原文 PDF 仍需用户手动导出放到 `原文/`。但正文这一步省掉了 OCR，且 ima 表格/公式质量高（GBT41783 实测 12 张表完整带入）。
+   - **ima 只能取文字，不能下载 PDF**：MCP 没有下载接口、客户端也不保证缓存原文件；原文 PDF 仍需用户手动导出放到 `原文/待拆解/`。但正文这一步省掉了 OCR，且 ima 表格/公式质量高（GBT41783 实测 12 张表完整带入）。
 
    **方案 D（OCR 自动填字）流程**：
    ```bash
@@ -66,7 +68,7 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
    #    可选：从 PDF 渲染整页图 pip install pymupdf
    # 2. OCR 提取：复用 probe.py 的 lines.json 锚点，按 y 坐标切分到条款
    python ocr_fill.py --lines work/lines.json --pages work/pages \
-       --out work/ocr_text.json [--kind body] [--pdf 原文/xxx.pdf --dpi 300]
+       --out work/ocr_text.json [--kind body] [--pdf 原文/待拆解/xxx.pdf --dpi 300]
    # 3. 填入正文（纯文本、无行内标记；文件头声明 OCR 来源，幂等可重跑，保留截图 + 以截图为准）
    python fill_ocr.py --root 拆解/<标准号> --text work/ocr_text.json [--columns 1]
    ```
@@ -147,8 +149,8 @@ python proofread_text.py --text work/public_text.json --out ... --llm-prompt wor
 **1. 取结构**（runs 级 bbox 是后续一切的基础）
 
 ```bash
-sh <workbuddy-pdf>/scripts/run.sh 标准文件与拆解/原文/GB50174-2017.pdf work/doc.json -f structure -q --json
-sh <workbuddy-pdf>/scripts/run.sh 标准文件与拆解/原文/GB50174-2017.pdf work/pages  -f png --dpi 200 -q --json
+sh <workbuddy-pdf>/scripts/run.sh 标准文件与拆解/原文/已拆解/GB50174-2017.pdf work/doc.json -f structure -q --json
+sh <workbuddy-pdf>/scripts/run.sh 标准文件与拆解/原文/已拆解/GB50174-2017.pdf work/pages  -f png --dpi 200 -q --json
 ```
 
 `run.sh` 的绝对路径随安装位置变化，用 `--help` 确认；页面图命名 `page-0001.png`，编号 = structure 页序 + 1。
@@ -365,6 +367,16 @@ python clause-audit/skill/scripts/verify.py --root 标准文件与拆解/拆解/
 ```
 
 查：每章是否有编号栏与 0 号审核记录、链接是否存在、是否有孤儿图、第一栏条数与审核记录是否一致、结论值是否合法、每条是否都挂了图（**附录整表栏 `display=whole` 与引用标准章 `display=refs` 跳过缺图检查**——前者按页切整表、后者按标准列表分条目，都没有逐条截图）、`annotations.md` 引用的条款号与栏号是否有效；带 `--index` 时读取汇总 md 的 `display` 决定跳过哪些章，并核对 columns/record 与目录现状一致。
+
+**7. 生成标准目录汇总（跨标准，可选）**
+
+拆完一本或多本后，生成「拆解」级的标准总目录，供核对工具在选上级目录时直接读到各规范中文名与统计：
+
+```bash
+python clause-audit/skill/scripts/build_catalog.py --root 标准文件与拆解/拆解
+```
+
+输出 `拆解/标准目录.md`：顶层 JSON（`schema: 1`，`standards[]` 每项 `id/title/chapters/entries/notes/images/generated`）+ 人读表格。脚本扫描每个 `<标准号>/<标准号>.md` 的顶层 JSON 块抽取，不会漏标准；`--stdout` 可预览。核对工具选「拆解」上级目录时读这个文件，把中文名显示在下拉与首页标准卡片（没有该文件时退回只显示目录名，兼容旧目录）。新增/更新标准、或重跑 build_index 后，要重跑一次本脚本保持统计不过期。
 
 ## md 格式约定（核对工具依赖，改格式前先看这里）
 

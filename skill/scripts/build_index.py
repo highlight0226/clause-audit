@@ -35,6 +35,14 @@ COL_FILE = re.compile(r'^(\d+)-(.+)\.md$')
 HEAD3 = re.compile(r'(?m)^###\s+')
 HEAD2 = re.compile(r'(?m)^##\s+')
 ENTRY_ID = re.compile(r'(?m)^#{2,3}\s+(\S+)')
+# 表格条目（schema 5）：标准 md 表格，每行 |序号|...| 算一个条目。
+# 表格章标志：含子表头行「| | | |基准要求|增强要求|先进要求|」
+TABLE_SUBHEAD = re.compile(r'^\|\s*\|\s*\|\s*\|基准要求\|增强要求\|先进要求\|\s*$', re.M)
+MD_ENTRY = re.compile(r'^\|(\d{1,4})\|', re.M)
+
+
+def is_table_chapter(text):
+    return bool(TABLE_SUBHEAD.search(text))
 LINK_RE = re.compile(r'\]\(([^)]+)/([^)/]+\.(?:png|jpg|jpeg))\)', re.I)
 PROOF_DIR = '校对图片'          # 校对暂存区，不算正式截图目录
 
@@ -143,7 +151,10 @@ def chapter_info(cdir, explicit, record_file, annotations_file):
     entries = notes = 0
     for idx, col in enumerate(cols):
         text = read_text(os.path.join(cdir, col['file']))
-        n = len((HEAD2 if col['heading'] == '##' else HEAD3).findall(text))
+        if is_table_chapter(text):
+            n = len(MD_ENTRY.findall(text))
+        else:
+            n = len((HEAD2 if col['heading'] == '##' else HEAD3).findall(text))
         if idx == 0:
             entries = n
         if '说明' in col['title']:

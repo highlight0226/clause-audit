@@ -123,6 +123,29 @@ select.sel{width:104px;padding-right:4px;cursor:pointer;border:1px solid var(--l
 .row>.cell+.cell{border-left:1px solid var(--line-2)}
 .cell[data-merged]{background:var(--accent-soft);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px}
 .secrow{grid-column:1/-1}
+/* 表格章（schema 4）：节标题与表格跨满全宽，不走多栏 grid 定位 */
+#rows.table-mode{grid-template-columns:minmax(0,1fr)}
+.appx-wrap{grid-column:1/-1;margin:2px 0 16px}
+/* 表格章的 tr 复用 .row（供结论按钮按 .row[data-id] 定位），必须覆盖 display:contents，
+   否则 td 摊平成普通流，出现「一行显示两条」的错乱。 */
+table.appx-table tr.row{display:table-row}
+table.appx-table{border-collapse:collapse;width:100%;font-size:12.6px;background:var(--surface)}
+table.appx-table th,table.appx-table td{border:1px solid var(--line-2);padding:6px 9px;text-align:left;
+  vertical-align:top;line-height:1.55}
+table.appx-table th{background:#f4f3ef;font-weight:600;color:var(--ink-2);text-align:center;vertical-align:middle}
+table.appx-table tbody tr:hover{background:#fcfcfa}
+/* 表格章核对记录列：与普通章审核记录一致的两态编辑，给足宽度 */
+table.appx-table td.rec-col{min-width:340px;max-width:460px;width:26%}
+table.appx-table td.rec-col .cellbody{min-width:320px}
+table.appx-table td.rec-col .chips{flex-wrap:wrap;gap:4px}
+table.appx-table td.rec-col textarea{min-height:64px}
+.appx-proof-ops{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.appx-proof-ops .proof-edit,.appx-proof-ops .proof-fix{position:static;top:auto;right:auto;
+  font-size:10px;padding:0 5px}
+.appx-edit-row td{padding:6px 9px}
+.appx-edit-row textarea{width:100%;min-height:70px;font-family:var(--mono);font-size:11.5px;
+  line-height:1.5;padding:6px 8px;border:1px solid var(--accent);border-radius:4px;
+  background:var(--surface);color:var(--ink);resize:vertical;white-space:pre}
 .cell .head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .no{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--accent-2);
   background:var(--accent-soft);border-radius:4px;padding:1px 6px;white-space:nowrap}
@@ -382,6 +405,7 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
     <h1>条文核对工具 · 前端版</h1>
     <span class="sub"><b id="stdName">—</b> · 条文 / 说明 / 核对记录</span>
     <select id="stdSel" class="stdsel" title="切换标准"></select>
+    <button id="backToCatalog" class="btn ghost hidden" title="返回标准目录（所有标准卡片）">← 标准目录</button>
   </div>
   <div class="datarow">
     <button id="pickBtn" class="btn primary">选择标准目录 / 上级目录</button>
@@ -528,11 +552,11 @@ const S = { standards:[], manifests:{}, dirHandles:{}, std:'', meta:null, chapte
             items:[], byId:{}, query:'', status:'', searchRows:null, urls:[],
             collapsed:new Set(), treeCache:{},
             // 上级目录（如「拆解」）句柄：选它进来时只列子目录名，点某个标准才读其汇总 md。
-            parentHandle:null,
+            parentHandle:null, catalog:{},
             annotationsFile:'annotations.md', proof:false, proofEd:null };
 const CHECK_FILE='check.md';
 const PROOF_IMG_DIR='校对图片';   // 校对期间的图片暂存目录；接受后会迁入正式截图目录
-const APP_VERSION='1.2.0';
+const APP_VERSION='1.3.0';
 
 function showLoading(v){ $('#loading').classList.toggle('hidden',!v); }
 function toast(msg){
@@ -634,6 +658,39 @@ function applySectionFolds(){
     sec.classList.toggle('hidden',hidden);
   });
 }
+// 表格章（schema 5）：标准 markdown 表格，每行 |序号|...| 是一个条目。
+// 表头两行照 ima：第一行父表头，第二行（序号列空）子表头基准/增强/先进。
+const TABLE_SUBHEAD_RE=/\|\s*\|\s*\|\s*\|基准要求\|增强要求\|先进要求\|/;
+const MD_ENTRY_RE=/^\|(\d{1,4})\|/m;
+function isTableChapter(text){ return TABLE_SUBHEAD_RE.test(String(text||'')); }
+const APPX_HEADER='|序号|类型(四高+基础)|评估指标|指标分级要求|指标分级要求|指标分级要求|\n'+
+                  '|---|---|---|---|---|---|\n'+
+                  '| | | |基准要求|增强要求|先进要求|';
+function parseTableEntries(text){
+  const lines=String(text||'').split(/\r?\n/);
+  const title=lines.length?lines[0].replace(/^#+\s*/,'').trim():'';
+  const meta=[],sections=[],entries=[];
+  let curSec=null;
+  for(const ln of lines){
+    if(/^#\s/.test(ln)&&!/^##\s/.test(ln)) continue;
+    if(/^##\s/.test(ln)){
+      const m=/^##\s+(\S+)\s*(.*)$/.exec(ln);
+      if(m){ curSec=m[1]; sections.push({num:m[1],name:m[2].trim()}); }
+      continue;
+    }
+    if(/^>\s/.test(ln)){ meta.push(ln.slice(2).trim()); continue; }
+    // 章级截图：![名](路径.png) → 转成现有章级截图识别的「原文截图：[名](路径)」
+    const im=/^!\[([^\]]*)\]\(([^)]+\.png)\)/.exec(ln);
+    if(im){ meta.push('原文截图：['+im[1]+']('+im[2]+')'); continue; }
+    const em=MD_ENTRY_RE.exec(ln);
+    if(em){
+      const cells=ln.replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
+      entries.push({id:em[1],ids:[em[1]],title:'',section:curSec,
+                    blocks:[],images:[],table:true,cells:cells});
+    }
+  }
+  return {title,meta,sections,entries,tableSections:[]};
+}
 function parseEntries(text){
   const lines=String(text||'').split(/\r?\n/);
   const title=lines.length?lines[0].replace(/^#+\s*/,'').trim():'';
@@ -700,6 +757,15 @@ function parseAppendix(text){
 }
 // 按条款锚点把 md 全文切成 {id: 原始文本段}，用于校对模式显示/编辑原文格式。
 // level=3 用 ### 锚点（普通栏），level=2 用 ## 锚点（附录整表栏）。
+// 表格章：md 表格每行 |序号|...| 是一段，供校对/校正取原文
+function rawByTableEntry(text){
+  const out={};
+  for(const ln of String(text||'').split(/\r?\n/)){
+    const m=MD_ENTRY_RE.exec(ln);
+    if(m) out[m[1]]=ln.trim();
+  }
+  return out;
+}
 function rawByEntry(text,level){
   const re=level===2?/^##\s+(\S+)/:/^###\s+(\S+)/;
   const out={}; let cur=null,buf=[];
@@ -975,7 +1041,18 @@ async function loadFromDirectory(rootHandle){
   const own=await findManifestIn(rootHandle);
   if(own){ await registerStandard(rootHandle,own); await switchStandard(own.meta.id||rootHandle.name); return; }
 
-  // 自身不含信息文件 → 当作上级目录：枚举子目录，只按命名约定探测（不读 md 内容）。
+  // 自身不含信息文件 → 当作上级目录：先读目录汇总 md（标准目录.md）拿中文名/统计，
+  // 再枚举子目录按命名约定探测（各标准汇总 md 仍懒加载）。
+  S.catalog={};
+  try{
+    const cf=await rootHandle.getFileHandle('标准目录.md');
+    const ct=await (await cf.getFile()).text();
+    const cm=ct.match(/```json\s*([\s\S]*?)\s*```/);
+    if(cm){
+      const cat=JSON.parse(cm[1]);
+      for(const x of (cat.standards||[])) S.catalog[x.id]=x;
+    }
+  }catch(e){ /* 没有目录汇总 md：退回只显示编号 */ }
   const found=[];
   for await(const [n,h] of rootHandle.entries()){
     if(h.kind!=='directory') continue;
@@ -994,10 +1071,11 @@ async function loadFromDirectory(rootHandle){
     S.standards.push({id});
     S.dirHandles[id]=x.handle;         // 子目录句柄来自根句柄枚举，无需再授权
   }
-  const first=found[0].handle.name;
-  await switchStandard(first);
+  // 不自动加载第一个标准：列出后停在前台待选，用户从下拉选择时才读取该标准的汇总 md。
+  S.std=''; S.meta=null; S.chapters=[]; S.chapter=null;
+  renderHome();
   $('#dirLabel').textContent=rootHandle.name+'　·　上级目录　·　'+found.length+
-    ' 个标准　·　切换标准时才读取，进章节无需再选';
+    ' 个标准　·　请从右上角下拉选择标准，进章节无需再选';
 }
 
 // 读某个标准的汇总 md 并注册（懒加载；已注册则跳过）
@@ -1110,8 +1188,9 @@ async function loadChapter(dir){
   const colData={};
   for(const col of c.columns){
     const txt=await readText(h,col.file);
-    const parsed=(col.heading==='##')?parseAppendix(txt):parseEntries(txt);
-    const raws=rawByEntry(txt,col.heading==='##'?2:3);
+    const isTable=isTableChapter(txt);
+    const parsed=isTable?parseTableEntries(txt):((col.heading==='##')?parseAppendix(txt):parseEntries(txt));
+    const raws=isTable?rawByTableEntry(txt):rawByEntry(txt,col.heading==='##'?2:3);
     const byId={};
     for(const e of parsed.entries){
       byId[e.id]=e;  // 原始标题号（含范围写法 13.1.2～13.1.4）也要可寻址
@@ -1130,6 +1209,8 @@ async function loadChapter(dir){
   const mainNum=c.columns.length?c.columns[0].num:null;
   const main=colData[mainNum];
   c.meta=main?main.meta:[]; c.sections=main?main.sections:[];
+  c.tableChapter=!!(main&&main.parsed.entries.length&&main.parsed.entries[0].table);
+  c.tableSections=main?main.parsed.tableSections||[]:[];
   // 把某栏某编号组装成可渲染的 entry（套用 check 文字与图片覆盖）
   const makeEntry=(num,id)=>{
     let src=colData[num]&&colData[num].byId[id];
@@ -1141,6 +1222,7 @@ async function loadChapter(dir){
     if(!src) return null;
     const entry={id,blocks:src.blocks,images:src.images||[],page:src.page||'',
       ids:src.ids||[src.id],range:id,title:src.title,
+      table:!!src.table,cells:src.cells||null,section:src.section||'',
       raw:colData[num].raws[id]||'', rawOrig:colData[num].raws[id]||''};
     const chk=(c.checks||[]).find(x=>x.id===id&&Number(x.col)===Number(num));
     if(chk){
@@ -1263,12 +1345,16 @@ function renderHome(){
   // 已加载的标准（manifests 里有汇总 md）显示「编号 · 中文名」；未加载的仍只显示编号，
   // 避免列举上级目录时为每个标准多读一次 md。切到某个标准后 renderHome 会重渲染，中文名随之出现。
   const stdLabel=id=>{
-    const title=S.manifests[id]&&S.manifests[id].title;
+    const title=(S.catalog[id]&&S.catalog[id].title)||(S.manifests[id]&&S.manifests[id].title);
     return title?id+' · '+title:id;
   };
-  sel.innerHTML=S.standards.length?S.standards.map(x=>`<option value="${esc(x.id)}"${x.id===S.std?' selected':''}>${esc(stdLabel(x.id))}</option>`).join(''):'<option value="">（未发现标准）</option>';
+  // 选中了标准且有标准目录汇总 → 显示「← 标准目录」按钮，点它回所有标准卡片
+  $('#backToCatalog').classList.toggle('hidden', !(S.std && Object.keys(S.catalog).length));
+  sel.innerHTML=S.standards.length
+    ? '<option value="">— 请选择标准 —</option>'+S.standards.map(x=>`<option value="${esc(x.id)}"${x.id===S.std?' selected':''}>${esc(stdLabel(x.id))}</option>`).join('')
+    : '<option value="">（未发现标准）</option>';
   sel.disabled=!S.standards.length;
-  $('#stdName').textContent=S.std?stdLabel(S.std):'未找到拆解目录';
+  $('#stdName').textContent=S.std?stdLabel(S.std):(S.standards.length?'请选择标准':'未找到拆解目录');
   document.title=(S.std?stdLabel(S.std)+' · ':'')+'条文核对工具 · 前端版';
 
   const t=(S.meta&&S.meta.totals)||{};
@@ -1285,10 +1371,28 @@ function renderHome(){
     <div class="stat"><div class="n">${judged}</div><div class="k">已判定（已加载章节）</div></div>`;
   $('#totalbar').innerHTML=loaded.length
     ? barHtml(st,total)+`<div class="legend">进入更多章节后，判定统计会自动累计。</div>`
-    : '<div class="empty-box">目录页只读取标准信息文件，未加载任何章节内容。点击章节卡片即可按需加载。</div>';
+    : '<div class="empty-box">'+(S.standards.length?'已列出标准，选择后点击章节卡片即可按需加载章节内容。':'目录页只读取标准信息文件，未加载任何章节内容。')+'</div>';
 
   if(!S.chapters.length){
-    $('#cards').innerHTML='<div class="empty-box">请先点「选择标准目录 / 上级目录」：可选拆解好的单个标准目录（如 GB50174-2017），也可选上级目录（如「拆解」）自动列出其下全部标准。工具自动读取信息文件。</div>';
+    const cats=S.standards.map(x=>S.catalog[x.id]).filter(Boolean);
+    if(cats.length){
+      // 已读到「标准目录.md」：展示标准卡片（名称/章数/条目/截图），点击切换标准
+      $('#cards').innerHTML=cats.map(x=>`<a class="card std-card" href="#" data-std="${esc(x.id)}">
+        <div class="top"><span class="no">${esc(x.id)}</span><span class="cnt">${esc(x.generated||'')}</span></div>
+        <div class="name">${esc(x.title)}</div>
+        <div class="meta"><span>章 <b>${x.chapters}</b></span><span>条目 <b>${x.entries}</b></span>
+          ${x.notes?`<span>说明 <b>${x.notes}</b></span>`:''}<span>图 <b>${x.images}</b></span></div>
+        <div class="hint">点击加载该标准的章节目录</div></a>`).join('');
+      $$('#cards .std-card').forEach(el=>el.onclick=async ev=>{
+        ev.preventDefault();
+        try{ await switchStandard(el.dataset.std); }
+        catch(e){ toast('加载标准失败：'+e.message); }
+      });
+    }else{
+      $('#cards').innerHTML=S.standards.length
+        ? '<div class="empty-box">已列出 '+S.standards.length+' 个标准。请从右上角下拉选择一个，工具会读取该标准的信息文件并列出章节。</div>'
+        : '<div class="empty-box">请先点「选择标准目录 / 上级目录」：可选拆解好的单个标准目录（如 GB50174-2017），也可选上级目录（如「拆解」）列出其下全部标准。</div>';
+    }
   }else{
     $('#cards').innerHTML=S.chapters.map(c=>{
       const cs=c.entries?counts(c.entries):null;
@@ -2142,11 +2246,26 @@ function replaceSection(text,level,id,newSection){
   if(after.length){ merged.push(''); merged.push(...after); }
   return merged.join(eol);
 }
+// 表格章：按 <tr data-entry="id">…</tr> 整段替换（表格行没有 ### 标题）
+function mainTableCol(){ return String((S.chapter&&S.chapter.columns[0]||{}).num||'1'); }
+function replaceTableRow(text,id,newSection){
+  const src=String(text||'');
+  const eol=src.includes('\r\n')?'\r\n':'\n';
+  const lines=src.split(/\r?\n/);
+  const re=new RegExp('^\\|'+escRe(id)+'\\|');
+  let s=-1;
+  for(let i=0;i<lines.length;i++){ if(re.test(lines[i])){ s=i; break; } }
+  if(s<0) throw new Error('在表格原文中找不到行 '+id);
+  const body=String(newSection||'').replace(/\r/g,'').replace(/\s+$/,'').split('\n');
+  return lines.slice(0,s).concat(body,lines.slice(s+1)).join(eol);
+}
 async function writeEntrySection(col,id,newSection,isNew){
   const fh=await S.chapter.handle.getFileHandle(col.file);
   const text=await (await fh.getFile()).text();
   const level=col.heading==='##'?2:3;
-  const out=isNew?insertSection(text,level,id,newSection):replaceSection(text,level,id,newSection);
+  const isTable=isTableChapter(text);
+  const out=isTable?replaceTableRow(text,id,newSection)
+                   :(isNew?insertSection(text,level,id,newSection):replaceSection(text,level,id,newSection));
   const w=await fh.createWritable();
   await w.write(out); await w.close();
 }
@@ -2557,6 +2676,83 @@ function renderRelPanel(c){
   });
 }
 
+// 表格章渲染（schema 4）：按节分组，一节一张表，每行末尾结论下拉。
+// 每个序号行是独立条目（S.items），结论按序号写回 0-审核记录.md。
+function renderTableChapter(c){
+  const rows=$('#rows'); rows.innerHTML='';
+  const ST_OPTS=['待核实','符合','不符合','不适用'];
+  const secNames={}; for(const s of (c.sections||[])) secNames[s.num]=s.name||'';
+  // 按节分组（保持原顺序）
+  const groups=[]; const gmap=new Map();
+  for(const e of c.entries){
+    const sec=e.section||'';
+    if(!gmap.has(sec)){ const g={sec,entries:[]}; gmap.set(sec,g); groups.push(g); }
+    gmap.get(sec).entries.push(e);
+  }
+  // 两行表头（父表头横跨三栏 + 子表头），由固定 md 表头渲染
+  const thead='<thead><tr><th rowspan="2">序号</th><th rowspan="2">类型(四高+基础)</th>'+
+    '<th rowspan="2">评估指标</th><th colspan="3">指标分级要求</th>'+
+    '<th rowspan="2">审核记录</th></tr>'+
+    '<tr><th>基准要求</th><th>增强要求</th><th>先进要求</th></tr></thead>';
+  const mainCol=String((c.columns[0]||{}).num||'1');
+  // 校对/校正：哪些行有 check 覆盖（可校正）
+  const checkIds=new Set((c.checks||[]).filter(x=>String(x.col)===mainCol).map(x=>String(x.id)));
+  const items=[];
+  for(const g of groups){
+    // 节标题（可折叠）
+    const sec=document.createElement('div');
+    sec.className='secrow tree tsec'; if(g.sec) sec.dataset.sec=g.sec;
+    const btn=document.createElement('button');
+    btn.className='secbtn'; btn.dataset.secfold=g.sec||''; btn.textContent='▾';
+    sec.appendChild(btn);
+    sec.appendChild(document.createTextNode((g.sec||'条目')+(secNames[g.sec]?'  '+secNames[g.sec]:'')));
+    rows.appendChild(sec);
+    // 表格
+    const wrap=document.createElement('div'); wrap.className='tblwrap appx-wrap';
+    const tid='tbl-'+String(g.sec||'x').replace(/[^\w.-]/g,'_');
+    let html='<table class="appx-table" id="'+tid+'">'+thead+'<tbody>';
+    for(const e of g.entries){
+      // 行 entry 的数据在其第一栏的 sub-entry 上（cols[栏号][0]）
+      const sub=((e.cols||{})[mainCol]||[])[0]||{};
+      const srcCells=sub.cells||e.cells||[];
+      const st=statusOf(e.record||'');
+      // 校对按钮放行首序号列（序号下方），不占核对记录列
+      const proofBtns=(S.proof?
+        '<div class="appx-proof-ops">'+
+        (checkIds.has(String(e.id))?'<button class="proof-fix" data-proof-fix title="校正该行的校对改动">校正</button>':'')+
+        '<button class="proof-edit" data-proof-edit title="编辑该行原文">编辑</button></div>':'');
+      const first='<td>'+esc(srcCells[0]||e.id)+proofBtns+'</td>';
+      // 前三格：序号(0)、四高(1)、评估指标(2) 各自独立
+      let cells=first+srcCells.slice(1,3).map(x=>'<td>'+esc(x)+'</td>').join('');
+      // 后三格（基准3/增强4/先进5）：← 表示与左边合并 → 折叠成 colspan，还原 PDF 合并单元格
+      const lv=[srcCells[3]||'',srcCells[4]||'',srcCells[5]||''];
+      for(let k=0;k<3;){
+        if(lv[k]==='←'){ k++; continue; }        // 不该发生（首位不会是 ←），保险
+        let span=1;
+        while(k+span<3&&lv[k+span]==='←') span++;
+        cells+='<td'+(span>1?' colspan="'+span+'"':'')+'>'+esc(lv[k])+'</td>';
+        k+=span;
+      }
+      // 核对记录列用 cellbody 容器，交给 renderRecord 填（与普通章完全一致的编辑逻辑）
+      const searchText=(srcCells||[]).join(' ')+' '+e.id;
+      html+='<tr class="row" data-entry="'+esc(e.id)+'" id="r-'+esc(e.id)+'" data-id="'+esc(e.id)+'"'+
+        ' data-search="'+esc(searchText.toLowerCase())+'"'+(st?' data-st="'+esc(st)+'"':'')+'>'+cells+
+        '<td class="rec-col" data-rec><div class="cellbody"></div></td></tr>';
+    }
+    html+='</tbody></table>';
+    wrap.innerHTML=html; rows.appendChild(wrap);
+    // 挂 item：核对记录列交给 renderRecord，编辑逻辑与普通章完全一致
+    for(const e of g.entries){
+      const tr=wrap.querySelector('#r-'+CSS.escape(String(e.id)));
+      if(!tr) continue;
+      const item={entry:e,row:tr,recCell:tr.querySelector('[data-rec]>.cellbody'),
+                  textarea:null,editing:false,saved:e.record||'',finish:null};
+      items.push(item);
+    }
+  }
+  return items;
+}
+
 async function openChapter(dir,focusId,nav='push'){
   // 切到另一章前先确认未保存的核对记录，避免静默丢失。
   if(S.chapter&&S.chapter.dir!==dir&&hasUnsavedEdits()&&
@@ -2588,8 +2784,10 @@ async function openChapter(dir,focusId,nav='push'){
   $('#search').value=''; $('#stFilter').value='';
   $('#appChapter').style.setProperty('--collen', c.columns.length);
   const heads=c.relations&&c.relations.headers||null;
-  $('#gridhead').innerHTML=c.columns.map((x,i)=>'<div>'+esc(heads&&heads[i]||x.title)+'</div>').join('')+
-    '<div>审核记录（Markdown）</div>';
+  $('#gridhead').classList.toggle('hidden',!!c.tableChapter);
+  if(!c.tableChapter)
+    $('#gridhead').innerHTML=c.columns.map((x,i)=>'<div>'+esc(heads&&heads[i]||x.title)+'</div>').join('')+
+      '<div>审核记录（Markdown）</div>';
 
   renderRelBar(c);
   const box=document.createElement('div');
@@ -2624,109 +2822,116 @@ async function openChapter(dir,focusId,nav='push'){
       })();
     }
   }
-  const tree=hasClauseTree(c);
-  // 收集所有层级节点：条目自身节 + 节标题 + 条目号的各级父级。
-  // 没有实际条目的层级也生成占位行，方便对应与补充。
-  const secNames={};
-  for(const s of (c.sections||[])) secNames[s.num]=s.name||'';
-  const allNodes=new Map();
-  const addNode=(n)=>{ if(n&&!allNodes.has(n)) allNodes.set(n,false); };
-  // 节节点只来自条目的 section 与章内 sections[]；条目编号本身不是节，
-  // 否则会把每条条目都渲染成一个占位节行，看起来像「条目消失」。
-  for(const e of c.entries){
-    for(const n of clauseChain(e.section||'')) addNode(n);
-    if(e.section) allNodes.set(e.section,true);
-  }
-  for(const s of (c.sections||[])){
-    for(const n of clauseChain(s.num)) addNode(n);
-    allNodes.set(s.num,true);
-  }
-  // 只保留出现在条目/节里的节点，避免把 6 / 7 这种章级也渲染出来。
-  const ordered=[...allNodes.keys()].filter(n=>{
-    const ch=clauseChain(n);
-    return ch.length>=2 || (c.sections||[]).some(s=>s.num===n);
-  });
-  ordered.sort((a,b)=>{
-    const ca=clauseChain(a),cb=clauseChain(b);
-    for(let i=0;i<Math.min(ca.length,cb.length);i++){
-      if(ca[i]===cb[i]) continue;
-      const na=parseInt(ca[i],10),nb=parseInt(cb[i],10);
-      if(!isNaN(na)&&!isNaN(nb)) return na-nb;
-      return String(ca[i]).localeCompare(String(cb[i]));
+  if(c.tableChapter){
+    rows.classList.add('table-mode');
+    S.items=renderTableChapter(c);
+    for(const it of S.items){ S.byId[it.entry.id]=it; renderRecord(it); }
+  } else {
+    rows.classList.remove('table-mode');
+    const tree=hasClauseTree(c);
+    // 收集所有层级节点：条目自身节 + 节标题 + 条目号的各级父级。
+    // 没有实际条目的层级也生成占位行，方便对应与补充。
+    const secNames={};
+    for(const s of (c.sections||[])) secNames[s.num]=s.name||'';
+    const allNodes=new Map();
+    const addNode=(n)=>{ if(n&&!allNodes.has(n)) allNodes.set(n,false); };
+    // 节节点只来自条目的 section 与章内 sections[]；条目编号本身不是节，
+    // 否则会把每条条目都渲染成一个占位节行，看起来像「条目消失」。
+    for(const e of c.entries){
+      for(const n of clauseChain(e.section||'')) addNode(n);
+      if(e.section) allNodes.set(e.section,true);
     }
-    return ca.length-cb.length;
-  });
-  const rendered=new Set();
-  let visualRow=1;  // 节标题与条目行共用的视觉行号（合并格用 span 跨行）
-  const ensureSec=(n)=>{
-    if(rendered.has(n)||!allNodes.has(n)) return;
-    // 先渲染祖先节点
-    const chain=clauseChain(n);
-    // 只渲染严格祖先（比当前短），不能包含 n 自己，否则无限递归。
-    for(let i=1;i<chain.length-1;i++) ensureSec(chain[i]);
-    const has=!!(c.entries||[]).some(e=>e.section===n);
-    const sec=document.createElement('div');
-    sec.className='secrow'+(tree?' tree':'')+(has?'':' ph');
-    sec.dataset.sec=n;
-    if(tree){
-      sec.dataset.depth=String(chain.length);
-      const btn=document.createElement('button');
-      btn.className='secbtn'+(has?'':' placeholder');
-      btn.dataset.secfold=n; btn.title='折叠 / 展开本级条款';
-      btn.textContent=isFolded(c.dir,n)?'▸':'▾';
-      sec.appendChild(btn);
+    for(const s of (c.sections||[])){
+      for(const n of clauseChain(s.num)) addNode(n);
+      allNodes.set(s.num,true);
     }
-    sec.appendChild(document.createTextNode(n+(secNames[n]?'  '+secNames[n]:'')));
-    sec.style.gridRow=String(visualRow++);
-    rows.appendChild(sec); rendered.add(n);
-  };
-  // 计算合并：相邻行同栏的条款号集合完全相同 → 纵向合并（grid-row: span N）。
-  // 合并只影响展示，审核记录仍逐行独立（行号索引）。
-  const relHasGrid=!!(c.relations&&c.relations.schema>=4);
-  const spanOf=(e,col)=>((e.cols||{})[col.num]||[]).map(x=>x.id).join(',');
-  const merges=[];  // merges[i][栏序] = {span, cont:bool}
-  c.entries.forEach((e,i)=>{
-    const m=[];
-    c.columns.forEach((col,j)=>{
-      let span=1,cont=false;
-      if(relHasGrid&&i>0){
-        const prev=c.entries[i-1];
-        // 空值不合并：相邻行都无对应时各自显示「本栏无对应内容」，不强行合并。
-        if(spanOf(prev,col)===spanOf(e,col)&&spanOf(e,col)){
-          let k=i-1; while(k>0&&spanOf(c.entries[k-1],col)===spanOf(e,col)) k--;
-          cont=true;
-        }else{
-          let k=i+1; while(k<c.entries.length&&spanOf(c.entries[k],col)===spanOf(e,col)){span++;k++;}
-        }
+    // 只保留出现在条目/节里的节点，避免把 6 / 7 这种章级也渲染出来。
+    const ordered=[...allNodes.keys()].filter(n=>{
+      const ch=clauseChain(n);
+      return ch.length>=2 || (c.sections||[]).some(s=>s.num===n);
+    });
+    ordered.sort((a,b)=>{
+      const ca=clauseChain(a),cb=clauseChain(b);
+      for(let i=0;i<Math.min(ca.length,cb.length);i++){
+        if(ca[i]===cb[i]) continue;
+        const na=parseInt(ca[i],10),nb=parseInt(cb[i],10);
+        if(!isNaN(na)&&!isNaN(nb)) return na-nb;
+        return String(ca[i]).localeCompare(String(cb[i]));
       }
-      m[j]={span,cont};
+      return ca.length-cb.length;
     });
-    merges.push(m);
-  });
-  // 显式 grid-row 定位：节标题与条目行共用 visualRow，合并格用 span 跨行。
-  let lastSec=null;
-  c.entries.forEach((e,i)=>{
-    for(const n of clauseChain(e.section||'')) ensureSec(n);
-    if(e.section&&e.section!==lastSec) lastSec=e.section;
-    const row=document.createElement('div'); row.className='row'; row.id='r-'+e.id; row.dataset.id=e.id;
-    if(tree) row.dataset.depth=String(clauseChain(e.section||e.id).length);
-    row.dataset.search=rowSearchText(e);
-    let html='';
-    c.columns.forEach((col,j)=>{
-      const mg=merges[i][j];
-      if(mg.cont) return;  // 被合并：不渲染，主格 span 覆盖
-      let cell=renderCell(e,col,j);
-      let style='grid-row:'+visualRow+(mg.span>1?' / span '+mg.span:'')+';grid-column:'+(j+1);
-      cell=cell.replace(/^<div /, '<div style="'+style+'" ');
-      html+=cell;
+    const rendered=new Set();
+    let visualRow=1;  // 节标题与条目行共用的视觉行号（合并格用 span 跨行）
+    const ensureSec=(n)=>{
+      if(rendered.has(n)||!allNodes.has(n)) return;
+      // 先渲染祖先节点
+      const chain=clauseChain(n);
+      // 只渲染严格祖先（比当前短），不能包含 n 自己，否则无限递归。
+      for(let i=1;i<chain.length-1;i++) ensureSec(chain[i]);
+      const has=!!(c.entries||[]).some(e=>e.section===n);
+      const sec=document.createElement('div');
+      sec.className='secrow'+(tree?' tree':'')+(has?'':' ph');
+      sec.dataset.sec=n;
+      if(tree){
+        sec.dataset.depth=String(chain.length);
+        const btn=document.createElement('button');
+        btn.className='secbtn'+(has?'':' placeholder');
+        btn.dataset.secfold=n; btn.title='折叠 / 展开本级条款';
+        btn.textContent=isFolded(c.dir,n)?'▸':'▾';
+        sec.appendChild(btn);
+      }
+      sec.appendChild(document.createTextNode(n+(secNames[n]?'  '+secNames[n]:'')));
+      sec.style.gridRow=String(visualRow++);
+      rows.appendChild(sec); rendered.add(n);
+    };
+    // 计算合并：相邻行同栏的条款号集合完全相同 → 纵向合并（grid-row: span N）。
+    // 合并只影响展示，审核记录仍逐行独立（行号索引）。
+    const relHasGrid=!!(c.relations&&c.relations.schema>=4);
+    const spanOf=(e,col)=>((e.cols||{})[col.num]||[]).map(x=>x.id).join(',');
+    const merges=[];  // merges[i][栏序] = {span, cont:bool}
+    c.entries.forEach((e,i)=>{
+      const m=[];
+      c.columns.forEach((col,j)=>{
+        let span=1,cont=false;
+        if(relHasGrid&&i>0){
+          const prev=c.entries[i-1];
+          // 空值不合并：相邻行都无对应时各自显示「本栏无对应内容」，不强行合并。
+          if(spanOf(prev,col)===spanOf(e,col)&&spanOf(e,col)){
+            let k=i-1; while(k>0&&spanOf(c.entries[k-1],col)===spanOf(e,col)) k--;
+            cont=true;
+          }else{
+            let k=i+1; while(k<c.entries.length&&spanOf(c.entries[k],col)===spanOf(e,col)){span++;k++;}
+          }
+        }
+        m[j]={span,cont};
+      });
+      merges.push(m);
     });
-    html+='<div class="cell rec" style="grid-row:'+visualRow+';grid-column:'+(c.columns.length+1)+'" data-rec><div class="cellbody"></div></div>';
-    row.innerHTML=html;
-    rows.appendChild(row);
-    const item={entry:e,row,recCell:row.querySelector('[data-rec]>.cellbody'),textarea:null,editing:false,saved:e.record||'',finish:null};
-    S.items.push(item); S.byId[e.id]=item; renderRecord(item);
-    visualRow++;
-  });
+    // 显式 grid-row 定位：节标题与条目行共用 visualRow，合并格用 span 跨行。
+    let lastSec=null;
+    c.entries.forEach((e,i)=>{
+      for(const n of clauseChain(e.section||'')) ensureSec(n);
+      if(e.section&&e.section!==lastSec) lastSec=e.section;
+      const row=document.createElement('div'); row.className='row'; row.id='r-'+e.id; row.dataset.id=e.id;
+      if(tree) row.dataset.depth=String(clauseChain(e.section||e.id).length);
+      row.dataset.search=rowSearchText(e);
+      let html='';
+      c.columns.forEach((col,j)=>{
+        const mg=merges[i][j];
+        if(mg.cont) return;  // 被合并：不渲染，主格 span 覆盖
+        let cell=renderCell(e,col,j);
+        let style='grid-row:'+visualRow+(mg.span>1?' / span '+mg.span:'')+';grid-column:'+(j+1);
+        cell=cell.replace(/^<div /, '<div style="'+style+'" ');
+        html+=cell;
+      });
+      html+='<div class="cell rec" style="grid-row:'+visualRow+';grid-column:'+(c.columns.length+1)+'" data-rec><div class="cellbody"></div></div>';
+      row.innerHTML=html;
+      rows.appendChild(row);
+      const item={entry:e,row,recCell:row.querySelector('[data-rec]>.cellbody'),textarea:null,editing:false,saved:e.record||'',finish:null};
+      S.items.push(item); S.byId[e.id]=item; renderRecord(item);
+      visualRow++;
+    });
+  }
   const i=S.chapters.findIndex(x=>x.dir===dir);
   $('#prev').disabled=i<=0; $('#next').disabled=i<0||i>=S.chapters.length-1;
   $('#prev').onclick=()=>i>0&&openChapter(S.chapters[i-1].dir,null,'replace');
@@ -2771,7 +2976,9 @@ $('#pickBtn').onclick=async()=>{
   }catch(e){ if(e.name!=='AbortError') toast('打开标准目录失败：'+e.message); }
 };
 $('#stdSel').onchange=async ev=>{
-  try{ await switchStandard(ev.target.value); }
+  const id=ev.target.value;
+  if(!id){ S.std=''; S.meta=null; S.chapters=[]; S.chapter=null; renderHome(); return; }
+  try{ await switchStandard(id); }
   catch(e){ toast('加载标准失败：'+e.message); ev.target.value=S.std; }
 };
 // 引用标准链接（事件委托：按钮随章节重绘）
@@ -2838,6 +3045,13 @@ $('#imgBtn').onclick=()=>{
 // 旧版整行重建会把每段的 markedText 全部重算一遍，254 条 × 2 栏有明显卡顿。
 function refreshProofUI(){
   if(!S.chapter) return;
+  // 表格章：整章重渲染以显示/隐藏校对按钮（其行不是 .cell，走独立分支）
+  if(S.chapter.tableChapter&&S.items.length){
+    const items=renderTableChapter(S.chapter);
+    S.items=items; S.byId={};
+    for(const it of items){ S.byId[it.entry.id]=it; renderRecord(it); }
+    return;
+  }
   if(S.proofEd){
     const it=S.byId[S.proofEd.rowId||S.proofEd.id];
     const idx=(S.chapter.columns||[]).findIndex(c=>String(c.num)===String(S.proofEd.col));
@@ -2896,6 +3110,13 @@ $('#rows').addEventListener('click',async ev=>{
   }
   const fixBtn=ev.target.closest('[data-proof-fix]');
   if(fixBtn){
+    // 表格章：直接从 tr 定位条目与栏
+    if(S.chapter&&S.chapter.tableChapter){
+      const tr=fixBtn.closest('tr[data-entry]'); if(!tr) return;
+      const it=S.byId[tr.dataset.id]; const col=S.chapter.columns[0];
+      if(!it||!col) return;
+      openFix({it,col,idx:0,id:it.entry.id,d:colEntry(it,col.num,it.entry.id)}); return;
+    }
     const ctx=cellCtx(fixBtn); if(!ctx) return;
     openFix(ctx); return;
   }
@@ -2923,9 +3144,60 @@ $('#rows').addEventListener('click',async ev=>{
     await dropImage(ctx.it,ctx.col.num,Number(delBtn.dataset.imgDel),ctx.id);
     return;
   }
+  // 表格章：校对编辑的完成/取消
+  const tSave=ev.target.closest('[data-appx-edit-save]');
+  if(tSave){
+    const tr=tSave.closest('tr.appx-edit-row'); if(!tr) return;
+    const eid=tr.dataset.editFor, ta=tr.querySelector('textarea'), stEl=tr.querySelector('.state');
+    const orig=document.getElementById('r-'+CSS.escape(String(eid)));
+    const it=S.byId[eid]; if(!ta||!it||!orig) return;
+    const col=S.chapter.columns[0];
+    const sub=((it.entry.cols||{})[mainTableCol()]||[])[0]||{};
+    const oldRaw=sub.rawOrig||sub.raw||'';
+    if(ta.value.trim()===oldRaw.trim()){
+      tr.remove(); orig.style.display=''; S.proofEd=null; return;
+    }
+    stEl.textContent='保存中…';
+    try{
+      S.chapter.checks=(S.chapter.checks||[]).filter(x=>!(String(x.id)===String(eid)&&Number(x.col)===Number(col.num)));
+      S.chapter.checks.push({id:eid,col:col.num,at:new Date().toISOString(),text:ta.value});
+      await writeChecks();
+      tr.remove(); orig.style.display='';
+      S.proofEd=null; S.searchRows=null;
+      refreshProofUI();   // 已在校对模式，enterProof 会短路；用 refreshProofUI 重渲染表格章
+      toast('已写入 check.md');
+    }catch(e){ stEl.textContent='保存失败：'+e.message; stEl.className='state err'; }
+    return;
+  }
+  const tCancel=ev.target.closest('[data-appx-edit-cancel]');
+  if(tCancel){
+    const tr=tCancel.closest('tr.appx-edit-row'); if(!tr) return;
+    const orig=document.getElementById('r-'+CSS.escape(String(tr.dataset.editFor)));
+    if(orig) orig.style.display='';
+    tr.remove(); S.proofEd=null; return;
+  }
   const eb=ev.target.closest('[data-proof-edit]');
   if(eb){
     if(!S.proof) return;
+    // 表格章：把该行数据 td 换成跨列 textarea，编辑整行原文
+    if(S.chapter&&S.chapter.tableChapter){
+      const tr=eb.closest('tr[data-entry]'); if(!tr) return;
+      const eid=tr.dataset.id, it=S.byId[eid]; if(!it) return;
+      if(S.proofEd&&S.proofEd.rowId!==eid){ toast('请先完成或取消当前正在编辑的行'); return; }
+      S.proofEd={id:eid,rowId:eid,col:mainTableCol()};
+      const sub=((it.entry.cols||{})[mainTableCol()]||[])[0]||{};
+      const raw=sub.rawOrig||sub.raw||'';
+      const ntd=tr.querySelectorAll('td').length;
+      const editTr=document.createElement('tr');
+      editTr.className='appx-edit-row'; editTr.dataset.editFor=eid;
+      editTr.innerHTML='<td colspan="'+(ntd-1)+'"><textarea data-id="'+esc(eid)+'">'+esc(raw)+'</textarea>'+
+        '<div class="rec-actions"><button class="btn primary" data-appx-edit-save>完成</button>'+
+        '<button class="btn" data-appx-edit-cancel>取消</button><span class="state"></span></div></td>'+
+        '<td class="rec-col">（编辑中）</td>';
+      tr.style.display='none'; tr.after(editTr);
+      editTr.querySelector('textarea').focus();
+      return;
+    }
     const cell=eb.closest('.cell'),row=cell.closest('.row');
     const it=S.byId[row.dataset.id];
     const idx=Array.from(row.querySelectorAll('.cell')).indexOf(cell);
@@ -3140,6 +3412,11 @@ window.addEventListener('popstate',ev=>{
   renderHome();
 });
 
+$('#backToCatalog').onclick=()=>{
+  S.std=''; S.meta=null; S.chapters=[]; S.chapter=null; S.items=[]; S.byId={};
+  $('#stdSel').value='';
+  pushHomeState(); renderHome();
+};
 pushHomeState();
 renderHome();
 if(typeof window.showDirectoryPicker!=='function'){
