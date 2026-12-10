@@ -23,7 +23,7 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
 
 ## 执行前确认（必须先做）
 
-拆解前**不要直接开跑**，先和用户确认以下四项，并把结果写进本次拆解的配置。不同标准的栏目数和页码范围差别很大，照搬样板会拆错：
+拆解前**不要直接开跑**，先和用户确认以下六项，并把结果写进本次拆解的配置。不同标准的栏目数和页码范围差别很大，照搬样板会拆错：
 
 1. **要拆分识别哪些文件**：原文 PDF 的完整路径；若正文、条文说明、附录分在不同 PDF，逐个列出。
 2. **文档中的章节范围**：正文与说明各自的 PDF 页码区间（`--body-pages` / `--note-pages`），以及是否有附录、附录在第几页。页码从 structure 的页序算起，页面图编号 = 页序 + 1。
@@ -34,9 +34,42 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
    - 方案 A：填入公开电子版文字作「参考文字」（`fill_reftext.py`），改正明显 OCR 错字，明确标注「以截图为准」；
    - 方案 B：保持纯截图骨架，不填文字，核对时逐图看原文；
    - 方案 C：换一个文字层可读的源文件（官方可复制文本、其他渠道 PDF）；
-   - 方案 D：装 OCR 引擎（PaddleOCR/Tesseract）从截图识别后再人工校对。
+   - 方案 D：**OCR 自动填字**（`ocr_fill.py` + `fill_ocr.py`）——把 OCR 识别的文字作为正文内容填入，用于文字层乱码时替代 / 正确率高时预校正，仍以截图为准、校对模式逐条修正。
 
    用户选定后再继续。选定 A 时，把参考文字单独存成 `work/public_text.json`（编号→正文），用 `fill_reftext.py --root ... --text ...` 填入；只填第一栏（要求），第二栏因编号对齐但内容是测试/说明，填同一份文字会误导。
+
+   **方案 D（OCR 自动填字）流程**：
+   ```bash
+   # 1. 安装（实测 Python 3.13 可用组合）
+   #    ⚠ 旧包 rapidocr_onnxruntime 1.4.4 要求 py<3.13，装不了；用新版 rapidocr 3.10.x
+   pip install rapidocr --no-deps
+   pip install "numpy<3" opencv-python-headless pyclipper Shapely PyYAML tqdm omegaconf requests colorlog six
+   #    可选：从 PDF 渲染整页图 pip install pymupdf
+   # 2. OCR 提取：复用 probe.py 的 lines.json 锚点，按 y 坐标切分到条款
+   python ocr_fill.py --lines work/lines.json --pages work/pages \
+       --out work/ocr_text.json [--kind body] [--pdf 原文/xxx.pdf --dpi 300]
+   # 3. 填入正文（带 <!-- OCR --> 标记，幂等可重跑，保留截图 + 以截图为准）
+   python fill_ocr.py --root 拆解/<标准号> --text work/ocr_text.json [--columns 1]
+   ```
+   **装包坑**：`rapid_table` 要 `opencv_python`，与 `rapidocr` 的 `opencv-python-headless` 冲突，所以 `rapidocr` 用 `--no-deps` 装再手动补依赖；不要直接 `pip install rapidocr`（pip 解析会报 ResolutionImpossible）。
+
+   `ocr_fill.py` 后端可换 `--backend rapidocr|paddleocr`（有 GPU 用 paddleocr）；`fill_ocr.py` 用 `--map id_map.json` 把 md 编号映射到 OCR 编号（如 `7.3.a→6.3.1`）。**铁律不变**：OCR 填的字是占位正文，尚未逐条核对，关键数字/等级字母按截图校准；校对模式逐条改（check.md 覆盖层，接受才写回）。
+
+6. **表格处理方式**：若标准含附录整表或正文表格，先用 `table_survey.py` 评估（见「六步流水线」步骤 4 的分支），把每张表的复杂度与 RapidTable 适用性列给用户，由用户逐张决定 A 自动提取 / B 人工整理 / C 保持截图。**不要自动提取表格**——RapidTable 结构识别准但文字填充不可靠。
+
+**方案 A / D 填字后的错字初筛**：两种来源都可能有错字（公开电子版多为 OCR 产物、本地 OCR 也会错）。填完后跑 `proofread_text.py` 出**疑似错字报告**，只标记不改原文：
+
+```bash
+# 方案 A：填之前先看公开电子版文字
+python proofread_text.py --text work/public_text.json --out work/疑似错字报告.md
+# 方案 A 已填入 md / 方案 D 已填入 md
+python proofread_text.py --root 拆解/<标准号> --source ref  --out work/疑似错字报告.md   # 参考文字行
+python proofread_text.py --root 拆解/<标准号> --source ocr  --out work/疑似错字报告.md   # <!-- OCR --> 正文行
+# 需要模型参与时导出 prompt（在支持 LLM 的环境跑，或交对话逐条审）
+python proofread_text.py --text work/public_text.json --out ... --llm-prompt work/审稿prompt.txt
+```
+
+规则词典抓已知错字（`穴余/冗余`、`焦装箱/集装箱`、`5001x/500lx`）、标准号破折号、列表缺括号、科学计数缺指数、数值缺单位、CID 乱码残留等；**「缺单位/缺指数」标「不可猜，须看截图」**。OCR 校正后再跑一次：两个独立信源都指向同一处，可信度更高。确认后的修正——少量在校对模式逐条改（check.md），成批则扩充 `fill_reftext.py` 的 FIXES。
 
 确认时用这样的表格向用户复述并征得同意：
 
@@ -65,7 +98,18 @@ description: 把国家标准 PDF 拆成"逐条可核对"的多栏目录（编号
 
 ## 六步流水线（scripts/）
 
-所有脚本只用标准库，参数用 `--help` 查。以下命令**从项目根目录执行**（`work/` 是临时目录）。以 GB 50174-2017 为例：
+所有脚本（除 OCR/表格的可选依赖外）只用标准库，参数用 `--help` 查。以下命令**从项目根目录执行**（`work/` 是临时目录）。以 GB 50174-2017 为例。
+
+**主链是六步**（1 取结构 → 2 锚点 → 3 裁图 → 4 生成 md → 5 汇总 → 6 自检），其中**三个决策分支**按条件插入，不是每本标准都走：
+
+| 分支 | 在哪一步 | 触发条件 | 用什么脚本 |
+|---|---|---|---|
+| 层级探查 | 步骤 2 **之前** | 编号级数不明 / 数字字母混用 | `catalog.py`（定 `--min-level/--max-level`、`--schemes`） |
+| 文字来源 | 步骤 4 **之前** | 文字层不可用（确认项 5 选了 A 或 D） | `fill_reftext.py` / `ocr_fill.py`+`fill_ocr.py` |
+| 表格处理 | 步骤 4 **之后** | 有附录整表或正文表格（确认项 6） | `table_survey.py` 评估 → 用户逐张定 A/B/C |
+| 关系与引用 | 步骤 4 **之后** | 多栏需要对应表 / 质检引用 | `refs.py`、`relations.py`、`letter_items.py` |
+
+下面按主链顺序讲，每个分支在对应步骤处标注。
 
 **1. 取结构**（runs 级 bbox 是后续一切的基础）
 
@@ -77,6 +121,8 @@ sh <workbuddy-pdf>/scripts/run.sh 标准文件与拆解/原文/GB50174-2017.pdf 
 `run.sh` 的绝对路径随安装位置变化，用 `--help` 确认；页面图命名 `page-0001.png`，编号 = structure 页序 + 1。
 
 **2. 聚合行与锚点**
+
+> **分支① 层级探查（本步之前）**：编号级数不明时先跑 `catalog.py`，详见下方「目录树与统计」小节。它直接产出 `probe.py --expect` 要的叶子清单，别靠肉眼猜级数。
 
 ```bash
 python clause-audit/skill/scripts/probe.py --structure work/doc.json --out work/lines.json \
@@ -106,6 +152,8 @@ python clause-audit/skill/scripts/crop.py --lines work/lines.json --pages work/p
 - 跨页：本页末行以 `。；：!?` 结尾就不续页，否则接下一页并命名 `_p1/_p2`。
 
 **4. 生成 md**
+
+> **分支② 文字来源（本步之前）**：按确认项 5 的决定——文字层可读直接用；选 A 用 `fill_reftext.py` 填参考文字；选 D 用 `ocr_fill.py`+`fill_ocr.py` 自动填字。命令见「执行前确认」的方案 D。
 
 ```bash
 python clause-audit/skill/scripts/build_md.py --text work/body.md --lines work/lines.json \
@@ -159,8 +207,10 @@ python clause-audit/skill/scripts/restore_orig_ids.py --root 拆解/GBT36448-201
 
 汇总 md 在检测到任一章有此文件时自动写顶层 `relationsFile: relations.md`。
 
+> **注意：以下 `relations.py` 生成的是旧格式（schema 1/2/3，关系类型 `one-to-one` 等），仅用于旧章迁移/兼容。新建关系请直接写 schema 4 CSV 表格**（格式见上）。旧文件可用 `grid_from_relations.py` 转成 CSV。
+
 ```bash
-# 从 refs.json 生成
+# 从 refs.json 生成（旧格式）
 python clause-audit/skill/scripts/relations.py --refs work/refs7.json \
     --out 章节/relations.md --title "第6章 ↔ 第7章" --from-col 2 --to-col 1
 # 从 letter-map 生成（逐列项精确）
@@ -246,6 +296,8 @@ python clause-audit/skill/scripts/build_md.py --text work/test.md --lines work/l
 - `probe.py --expect` 仍按原章号（7.x）写；`crop.py --out` 指向合并章下的 `2-试验_图片/`；
 - 只在第一栏带 `--record`，审核记录只有一份；`build_index.py` 自动扫出两栏，前端无需任何改动。
 
+> **分支③ 表格与关系（本步之前）**：有表格先跑 `table_survey.py` 评估并让用户逐张决定（见「已知坑」第 8 条）；多栏要生成 `relations.md`（schema 4 CSV 表格）时用 `refs.py`/`relations.py`/`letter_items.py`，见下方对应小节。**这两个分支都不改编号 md**。
+
 **5. 生成标准信息汇总 md**
 
 ```bash
@@ -313,6 +365,13 @@ python clause-audit/skill/scripts/verify.py --root 标准文件与拆解/拆解/
 5. **附录跨行合并单元格**：逐行切图会错位。改为**按页切整表**（附录 A 共 11 张），行内容用结构化 md 表列出，合并单元格写「（同 A）」。
 6. **表内公式**：PDF 转出来的 `$ V\left( {\mathrm{m}}^{3}\right) $` 必须人工清洗成 `V(m³)`，否则界面显示乱码。
 7. **CID 字体无中文文字层**（GB/T 36448 全书）：PDF 没有 `/ToUnicode` 表，中文是矢量轮廓，取字只剩 29 个拉丁字母乱码（如 `犌犅／犜` = `GB/T`）和全角标点。这不是普通 OCR 噪声，中文正文**根本不在文字层里**，无法靠清洗还原。按第 5 项确认文字来源后再动手；不要花时间逆向 CID 映射。骨架模式用 `build_skeleton.py`，只写条款号 + 截图 + 页码。字母列项跨页延续（如 6.2.1 的 r) 在下一页开头，被相邻锚点边界截断）用 `letter_items.py --extra-items 字母@页序:y` 补录，须先截图核对。
+8. **表格提取（RapidTable 只作选项，不自动提取）**：面对附录/整表截图，先用 `table_survey.py` 扫描并**评估**，逐张让用户决定（A 自动提取 / B 人工整理 / C 保持截图），脚本不改原文：
+   ```bash
+   pip install rapidocr rapid_table onnxruntime   # 可选；不装则 --no-infer 只做基础评估
+   python table_survey.py --root 拆解/<标准号> --out work/表格评估.md
+   python table_survey.py --images a.png b.png --out work/表格评估.md   # 显式逐张
+   ```
+   报告列每张表的位置/页/复杂度（简单·中等·复杂·非表格）/RapidTable 适用性/理由。**实测结论**（GB50174 附录A 表A-01）：RapidTable 能正确识别合并单元格结构（rowspan/colspan），但**文字填充不可靠**——相邻两格的限值会粘成一串（`不宜小于800m不宜小于100m`）、丢整列；所以适用性是「结构可用、文字须按截图核对」。非表格示意图（如 GB/T 36448 附录A 的示意图）会被判「非表格/不适合」，勿用。**铁律**：任何自动提取的表格都不直接采信，仍以截图为准。
 
 ## 与核对工具对接
 
@@ -333,8 +392,9 @@ powershell -Sta -File clause-audit/serve.ps1 -Port 8766 -NoOpen
 
 - `verify.py --index` 0 错误 0 提示；
 - `build_index.py` 已生成 `schema: 2` 的同名汇总 md，且与拆解目录现状一致（可 `--stdout` 生成后与现有文件 diff 确认）；
+- 各文件 schema 对齐：汇总 md `schema:2`、relations 表格 `schema:4`（CSV 块）、check.md `schema:3`（若有校对）、`relations.md` 行号与 0 号审核记录 `## 行号` 一一对应；
 - 第一栏条数 = 0 号审核记录条数（GB 50174 为 254，含附录 12 个分部）；
 - 普通栏每条都有截图，跨页条目有 `_p1/_p2`（附录整表栏按页切图，不要求逐条截图）；
-- 开工前四项配置已与用户确认，栏目数量与排列与汇总 md 的 columns 一致；
+- 开工前六项配置已与用户确认，栏目数量与排列与汇总 md 的 columns 一致；
 - 抽查 5 条：截图首行是条款号、末行不是半句、无相邻条款残留；
 - 强条数量与发布公告一致。
