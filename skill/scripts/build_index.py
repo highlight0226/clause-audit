@@ -38,7 +38,7 @@ ENTRY_ID = re.compile(r'(?m)^#{2,3}\s+(\S+)')
 # 表格条目（schema 5）：标准 md 表格，每行 |序号|...| 算一个条目。
 # 表格章标志：含子表头行「| | | |基准要求|增强要求|先进要求|」
 TABLE_SUBHEAD = re.compile(r'^\|\s*\|\s*\|\s*\|基准要求\|增强要求\|先进要求\|\s*$', re.M)
-MD_ENTRY = re.compile(r'^\|(\d{1,4})\|', re.M)
+MD_ENTRY = re.compile(r'^\|\s*((?:[A-Za-z][-.]?)?\d+(?:[-.]\d+)*)\s*\|', re.M)
 
 
 def is_table_chapter(text):
@@ -216,6 +216,10 @@ def build(root, std_id, title, date, explicit, record_file, annotations_file, ch
                         c['columns'] = [col for n in pick for col in c['columns'] if col['num'] == n]
                     if 'display' in o:
                         c['display'] = o['display']
+                        # 表格章按 md 表格行重新统计条目（chapter_info 阶段还不知道 display 标记）
+                        if o['display'] == 'table' and c.get('columns'):
+                            txt = read_text(os.path.join(p, c['columns'][0]['file']))
+                            c['entries'] = len(MD_ENTRY.findall(txt))
                     if 'appendix' in o:
                         c['appendix'] = o['appendix'].lower() in ('1', 'true', 'yes', 'whole')
                 chapters.append(c)
@@ -276,8 +280,9 @@ def main():
     ap.add_argument('--record', default='', help='0 号审核记录文件名，默认自动扫描 0-*.md')
     ap.add_argument('--annotations-file', default='annotations.md', help='标注文件名，不参与编号')
     ap.add_argument('--chapter-opt', action='append', default=[],
-                    help='章级覆盖 章号:cols=1,2,display=items|whole|refs[,appendix=yes]，可重复；'
-                         'cols 决定本章显示哪几栏及顺序，whole 整章显示，refs 为引用标准章（按标准列表分条目）')
+                    help='章级覆盖 章号:cols=1,2,display=items|whole|refs|table[,appendix=yes]，可重复；'
+                         'cols 决定本章显示哪几栏及顺序，whole 整章显示，refs 引用标准章，'
+                         'table 表格章（md 表格行作条目，必须在汇总 md 显式标记，不靠正文猜）')
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)

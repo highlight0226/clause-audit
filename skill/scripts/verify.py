@@ -29,10 +29,14 @@ HEAD3 = re.compile(r'(?m)^###\s+(\S+)')
 HEAD2 = re.compile(r'(?m)^##\s+(\S+)')
 # 表格条目（schema 5）：标准 md 表格，每行 |序号|...| 算一个条目
 TABLE_SUBHEAD = re.compile(r'^\|\s*\|\s*\|\s*\|基准要求\|增强要求\|先进要求\|\s*$', re.M)
-MD_ENTRY = re.compile(r'^\|(\d{1,4})\|', re.M)
+# 表格行条目 id：纯数字序号（1/2/3）或 A-01-01 这类自动生成序号
+MD_ENTRY = re.compile(r'^\|\s*((?:[A-Za-z][-.]?)?\d+(?:[-.]\d+)*)\s*\|', re.M)
 
 
-def is_table_chapter(text):
+def is_table_chapter(text, display=''):
+    """表格章判定：汇总 md 的 display=table 优先；未声明时退回旧指纹（兼容老数据）。"""
+    if display:
+        return display == 'table'
     return bool(TABLE_SUBHEAD.search(text))
 REC_HEAD = re.compile(r'(?m)^##\s+(\S+)\s*$')
 STATUS = re.compile(r'\*\*结论\*\*\s*[：:]\s*(\S+)')
@@ -98,13 +102,14 @@ def check_chapter(cdir, display=''):
         warns.append('孤儿图 %d 张：%s' % (len(orphans), ', '.join(orphans[:3])))
 
     main_text = texts[cols[0][0]]
-    if is_table_chapter(main_text):
+    is_table = is_table_chapter(main_text, display)
+    if is_table:
         ids = MD_ENTRY.findall(main_text)
     else:
         ids = (HEAD2 if guess_heading(main_text) == '##' else HEAD3).findall(main_text)
     if not ids:
         errs.append('第一栏没解析到任何条目（### 或 ## 或 md 表格行）')
-    de = ids if is_table_chapter(main_text) else []
+    de = ids if is_table else []
 
     # schema 4 CSV 表格：审核记录按行号索引，而非条款号。
     rec_ids = ids

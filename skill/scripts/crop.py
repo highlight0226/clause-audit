@@ -31,6 +31,7 @@ FOOTER = 535.0           # 正文下边界（再往下是页脚页码）
 GAP = 4.0                # 锚点上方留白
 INK = 200                # 灰度阈值：小于该值算有墨
 PAD = 4                  # 墨迹外扩像素
+NO_CONTINUE = False      # 禁用跨页续页（条款都在本页写完的标准用）
 
 
 def load_pages(lines):
@@ -87,7 +88,8 @@ def segments(anchor, nxt, rows):
         return [(p0, y0 - GAP, y1)]
 
     segs = [(p0, y0 - GAP, FOOTER)]
-    if not re.search(r'[。；：!?！？]$', last_line(rows, p0)):
+    # NO_CONTINUE：条款都在本页写完时禁用跨页续页，避免把下一页的下一条标题裁进来
+    if not NO_CONTINUE and not re.search(r'[。；：!?！？]$', last_line(rows, p0)):
         for mid in range(p0 + 1, p1):
             segs.append((mid, TOP, FOOTER))
         segs.append((p1, TOP, y1))
@@ -110,15 +112,20 @@ def main():
                          '版式不同的标准按页脚位置覆盖，如 790')
     ap.add_argument('--top', type=float, default=0, help='正文上边界 points，0 表示默认 44')
     ap.add_argument('--x1', type=float, default=0, help='正文右边界 points，0 表示默认 372')
+    ap.add_argument('--no-continue', action='store_true',
+                    help='禁用跨页续页：每条只裁本页锚点到页底，避免误把下一页的下一条标题接进来')
+    ap.add_argument('--skip', default='', metavar='NUMS',
+                    help='这些编号只作裁切边界、不输出截图（逗号分隔，如父级标题 2.2,2.3,2.4）')
     args = ap.parse_args()
 
-    global FOOTER, TOP, X1
+    global FOOTER, TOP, X1, NO_CONTINUE
     if args.footer:
         FOOTER = args.footer
     if args.top:
         TOP = args.top
     if args.x1:
         X1 = args.x1
+    NO_CONTINUE = args.no_continue
 
     data = json.load(open(args.lines, encoding='utf-8'))
     rows = load_pages(data)
@@ -134,8 +141,12 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     s = scale(args.dpi)
     manifest, missing = [], []
+    skipset = set(x.strip() for x in args.skip.split(',') if x.strip())
 
     for i, a in enumerate(anchors):
+        # skip 的编号只作裁切边界（给上一条限定下界），不输出截图
+        if a['num'] in skipset:
+            continue
         nxt = None
         for b in anchors[i + 1:]:
             nxt = b

@@ -147,7 +147,7 @@ def dedupe(anchors):
 
 
 def main():
-    global CLAUSE, ROW_TOL
+    global CLAUSE, ROW_TOL, ANCHOR_X_MAX
     ap = argparse.ArgumentParser()
     ap.add_argument('--structure', required=True)
     ap.add_argument('--out', required=True)
@@ -157,6 +157,8 @@ def main():
     ap.add_argument('--report', default='')
     ap.add_argument('--row-tol', type=float, default=ROW_TOL,
                     help='同一行的 y 容差（默认 3pt；编号点号偏低的 PDF 可用 7–8）')
+    ap.add_argument('--anchor-x', type=float, default=ANCHOR_X_MAX,
+                    help='条款号 run 的起始 x 上限（默认 115pt；左边距大的 PDF 如 Uptime Tier 用 200）')
     ap.add_argument('--patch', default='', metavar='FILE',
                     help='人工补锚点：每行「页序<TAB>y<TAB>x<TAB>条款号」（页序 0 基）')
     ap.add_argument('--min-level', type=int, default=DEFAULT_MIN_LEVEL,
@@ -168,6 +170,7 @@ def main():
         print('错误：级数范围不合法，需满足 2 ≤ min ≤ max ≤ 9')
         return 2
     ROW_TOL = args.row_tol
+    ANCHOR_X_MAX = args.anchor_x
 
     with open(args.structure, encoding='utf-8') as f:
         structure = json.load(f)

@@ -661,8 +661,14 @@ function applySectionFolds(){
 // 表格章（schema 5）：标准 markdown 表格，每行 |序号|...| 是一个条目。
 // 表头两行照 ima：第一行父表头，第二行（序号列空）子表头基准/增强/先进。
 const TABLE_SUBHEAD_RE=/\|\s*\|\s*\|\s*\|基准要求\|增强要求\|先进要求\|/;
-const MD_ENTRY_RE=/^\|(\d{1,4})\|/m;
-function isTableChapter(text){ return TABLE_SUBHEAD_RE.test(String(text||'')); }
+// 表格行条目 id：44463 纯数字序号（1/2/3），或附录A 这类 A-01-01 自动生成序号
+const MD_ENTRY_RE=/^\|\s*((?:[A-Za-z][-.]?)?\d+(?:[-.]\d+)*)\s*\|/m;
+// 表格章判定：汇总 md 的 display=table 是唯一可靠依据；未声明时退回旧指纹（兼容老数据）。
+// 不能只看正文指纹——普通条目自身也可能带同样的表头，会被误判成整章表格。
+function isTableChapter(text,chapter){
+  if(chapter&&chapter.display) return chapter.display==='table';
+  return TABLE_SUBHEAD_RE.test(String(text||''));
+}
 const APPX_HEADER='|序号|类型(四高+基础)|评估指标|指标分级要求|指标分级要求|指标分级要求|\n'+
                   '|---|---|---|---|---|---|\n'+
                   '| | | |基准要求|增强要求|先进要求|';
@@ -671,25 +677,32 @@ function parseTableEntries(text){
   const title=lines.length?lines[0].replace(/^#+\s*/,'').trim():'';
   const meta=[],sections=[],entries=[];
   let curSec=null;
+  const secMap={};
   for(const ln of lines){
     if(/^#\s/.test(ln)&&!/^##\s/.test(ln)) continue;
     if(/^##\s/.test(ln)){
       const m=/^##\s+(\S+)\s*(.*)$/.exec(ln);
-      if(m){ curSec=m[1]; sections.push({num:m[1],name:m[2].trim()}); }
+      if(m){ curSec=m[1]; const sec={num:m[1],name:m[2].trim(),header:[]}; sections.push(sec); secMap[curSec]=sec; }
       continue;
     }
     if(/^>\s/.test(ln)){ meta.push(ln.slice(2).trim()); continue; }
-    // 章级截图：![名](路径.png) → 转成现有章级截图识别的「原文截图：[名](路径)」
-    const im=/^!\[([^\]]*)\]\(([^)]+\.png)\)/.exec(ln);
+    // 章级截图：![名](路径.png) 或列表式 - [名](路径.png) → 转成「原文截图：[名](路径)」
+    const im=/^(?:!|-\s*)\[([^\]]*)\]\(([^)]+\.png)\)/.exec(ln);
     if(im){ meta.push('原文截图：['+im[1]+']('+im[2]+')'); continue; }
-    const em=MD_ENTRY_RE.exec(ln);
-    if(em){
+    if(ln.startsWith('|')&&/^\|[\s\-:|]+\|$/.test(ln)) continue; // 分隔行
+    if(ln.startsWith('|')){
       const cells=ln.replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
-      entries.push({id:em[1],ids:[em[1]],title:'',section:curSec,
-                    blocks:[],images:[],table:true,cells:cells});
+      const em=MD_ENTRY_RE.exec(ln);
+      if(em){
+        entries.push({id:em[1],ids:[em[1]],title:'',section:curSec,
+                      blocks:[],images:[],table:true,cells:cells});
+      } else if(secMap[curSec]&&secMap[curSec].header.length<2){
+        // 非数据行 → 表头行（可能两行：父表头 + 子表头）
+        secMap[curSec].header.push(cells);
+      }
     }
   }
-  return {title,meta,sections,entries,tableSections:[]};
+  return {title,meta,sections,entries,tableSections:sections};
 }
 function parseEntries(text){
   const lines=String(text||'').split(/\r?\n/);
@@ -1188,7 +1201,7 @@ async function loadChapter(dir){
   const colData={};
   for(const col of c.columns){
     const txt=await readText(h,col.file);
-    const isTable=isTableChapter(txt);
+    const isTable=isTableChapter(txt,c);
     const parsed=isTable?parseTableEntries(txt):((col.heading==='##')?parseAppendix(txt):parseEntries(txt));
     const raws=isTable?rawByTableEntry(txt):rawByEntry(txt,col.heading==='##'?2:3);
     const byId={};
@@ -2263,7 +2276,7 @@ async function writeEntrySection(col,id,newSection,isNew){
   const fh=await S.chapter.handle.getFileHandle(col.file);
   const text=await (await fh.getFile()).text();
   const level=col.heading==='##'?2:3;
-  const isTable=isTableChapter(text);
+  const isTable=isTableChapter(text,S.chapter);
   const out=isTable?replaceTableRow(text,id,newSection)
                    :(isNew?insertSection(text,level,id,newSection):replaceSection(text,level,id,newSection));
   const w=await fh.createWritable();
@@ -2676,12 +2689,38 @@ function renderRelPanel(c){
   });
 }
 
+// 由 md 表头行生成 thead：支持单行表头（附录A）与两行表头（44463 父表头+子表头）。
+// header: [[c1,c2,...], [子表头...]?]；末列固定追加「审核记录」。
+function buildTableThead(header){
+  const rows=header&&header.length?header:[['序号']];
+  const top=rows[0], sub=rows.length>1?rows[1]:null;
+  let h='<thead>';
+  if(!sub||!sub.some(x=>x)){
+    // 单行表头
+    h+='<tr>'+top.map(x=>'<th>'+esc(x)+'</th>').join('')+'<th>审核记录</th></tr>';
+  }else{
+    // 两行表头：顶部相同文字且相邻 → colspan；第二行为空 → rowspan=2
+    let r1='',r2='';
+    for(let i=0;i<top.length;){
+      const t=top[i], s=sub[i]||'';
+      if(s){ // 有子表头：收集连续相同父表头
+        let j=i+1; while(j<top.length&&top[j]===t&&sub[j]) j++;
+        r1+='<th colspan="'+(j-i)+'">'+esc(t)+'</th>';
+        for(let k=i;k<j;k++) r2+='<th>'+esc(sub[k]||'')+'</th>';
+        i=j;
+      }else{ r1+='<th rowspan="2">'+esc(t)+'</th>'; i++; }
+    }
+    h+='<tr>'+r1+'<th rowspan="2">审核记录</th></tr><tr>'+r2+'</tr>';
+  }
+  return h+'</thead>';
+}
 // 表格章渲染（schema 4）：按节分组，一节一张表，每行末尾结论下拉。
 // 每个序号行是独立条目（S.items），结论按序号写回 0-审核记录.md。
 function renderTableChapter(c){
   const rows=$('#rows'); rows.innerHTML='';
   const ST_OPTS=['待核实','符合','不符合','不适用'];
-  const secNames={}; for(const s of (c.sections||[])) secNames[s.num]=s.name||'';
+  const secNames={}, secHeads={};
+  for(const s of (c.sections||[])){ secNames[s.num]=s.name||''; secHeads[s.num]=s.header||[]; }
   // 按节分组（保持原顺序）
   const groups=[]; const gmap=new Map();
   for(const e of c.entries){
@@ -2689,11 +2728,6 @@ function renderTableChapter(c){
     if(!gmap.has(sec)){ const g={sec,entries:[]}; gmap.set(sec,g); groups.push(g); }
     gmap.get(sec).entries.push(e);
   }
-  // 两行表头（父表头横跨三栏 + 子表头），由固定 md 表头渲染
-  const thead='<thead><tr><th rowspan="2">序号</th><th rowspan="2">类型(四高+基础)</th>'+
-    '<th rowspan="2">评估指标</th><th colspan="3">指标分级要求</th>'+
-    '<th rowspan="2">审核记录</th></tr>'+
-    '<tr><th>基准要求</th><th>增强要求</th><th>先进要求</th></tr></thead>';
   const mainCol=String((c.columns[0]||{}).num||'1');
   // 校对/校正：哪些行有 check 覆盖（可校正）
   const checkIds=new Set((c.checks||[]).filter(x=>String(x.col)===mainCol).map(x=>String(x.id)));
@@ -2710,6 +2744,7 @@ function renderTableChapter(c){
     // 表格
     const wrap=document.createElement('div'); wrap.className='tblwrap appx-wrap';
     const tid='tbl-'+String(g.sec||'x').replace(/[^\w.-]/g,'_');
+    const thead=buildTableThead(secHeads[g.sec]||[]);
     let html='<table class="appx-table" id="'+tid+'">'+thead+'<tbody>';
     for(const e of g.entries){
       // 行 entry 的数据在其第一栏的 sub-entry 上（cols[栏号][0]）
