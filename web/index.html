@@ -557,6 +557,10 @@ const S = { standards:[], manifests:{}, dirHandles:{}, std:'', meta:null, chapte
 const CHECK_FILE='check.md';
 const PROOF_IMG_DIR='校对图片';   // 校对期间的图片暂存目录；接受后会迁入正式截图目录
 const APP_VERSION='1.3.0';
+// 校正开关：多人协作审核阶段禁用（写回原文 md 的入口全部收起）；
+// 相关函数（fixState/openFix/fixAll/replaceSection/promoteProofImage 等）完整保留，预备在「功能2 汇总合并」中复用。
+// 恢复时只需把此值改为 true。
+const ENABLE_CORRECTION=false;
 
 function showLoading(v){ $('#loading').classList.toggle('hidden',!v); }
 function toast(msg){
@@ -1608,7 +1612,7 @@ function cellHead(entry,alt,proof,fix,rel){
   return `<div class="head">${noHtml}`+
     (name?`<span class="tname">${esc(name)}</span>`:'')+
     `<span class="pg">${entry.page?'PDF '+esc(entry.page):''}</span>`+
-    (fix?`<button class="proof-fix" data-proof-fix title="查看并接受/拒绝这条校对">校正</button>`:'')+
+    (fix&&ENABLE_CORRECTION?`<button class="proof-fix" data-proof-fix title="查看并接受/拒绝这条校对">校正</button>`:'')+
     (proof?`<button class="proof-edit" data-proof-edit>编辑</button>`:'')+'</div>';
 }
 // 该条该栏是否存在未处理的校对记录（文字或图片）
@@ -2637,7 +2641,7 @@ function renderRelBar(c){
   const nrel=(S.chapter&&S.chapter.relOverrides||[]).length;
   bar.innerHTML='<b>对应关系</b> · '+esc(r.title||'')+'：'+rows.length+' 组 · '+ncol+' 栏（驱动条目显示）'+
     '<button class="btn ghost" id="relToggle" style="margin-left:10px">展开对应表</button>'+
-    (S.proof?'<button class="proof-fix'+(nrel?' on':'')+'" id="relFixBtn" style="margin-left:6px">校正对应关系'+(nrel?' '+nrel:'')+'</button>':'')+
+    (S.proof&&ENABLE_CORRECTION?'<button class="proof-fix'+(nrel?' on':'')+'" id="relFixBtn" style="margin-left:6px">校正对应关系'+(nrel?' '+nrel:'')+'</button>':'')+
     '<div class="rel-tags">'+tags.join('')+'</div>'+
     '<div id="relPanel" class="rel-panel hidden"></div>';
   bar.classList.remove('hidden');
@@ -2647,7 +2651,7 @@ function renderRelBar(c){
     else { p.classList.add('hidden'); $('#relToggle').textContent='展开对应表'; }
   };
   const rfb=$('#relFixBtn');
-  if(rfb) rfb.onclick=openRelFix;
+  if(rfb) rfb.onclick=()=>{ if(!ENABLE_CORRECTION) return; openRelFix(); };
 }
 
 function renderRelPanel(c){
@@ -2754,7 +2758,7 @@ function renderTableChapter(c){
       // 校对按钮放行首序号列（序号下方），不占核对记录列
       const proofBtns=(S.proof?
         '<div class="appx-proof-ops">'+
-        (checkIds.has(String(e.id))?'<button class="proof-fix" data-proof-fix title="校正该行的校对改动">校正</button>':'')+
+        (checkIds.has(String(e.id))&&ENABLE_CORRECTION?'<button class="proof-fix" data-proof-fix title="校正该行的校对改动">校正</button>':'')+
         '<button class="proof-edit" data-proof-edit title="编辑该行原文">编辑</button></div>':'');
       const first='<td>'+esc(srcCells[0]||e.id)+proofBtns+'</td>';
       // 前三格：序号(0)、四高(1)、评估指标(2) 各自独立
@@ -3145,6 +3149,7 @@ $('#rows').addEventListener('click',async ev=>{
   }
   const fixBtn=ev.target.closest('[data-proof-fix]');
   if(fixBtn){
+    if(!ENABLE_CORRECTION) return;  // 协作审核阶段禁用校正；代码保留供功能2复用
     // 表格章：直接从 tr 定位条目与栏
     if(S.chapter&&S.chapter.tableChapter){
       const tr=fixBtn.closest('tr[data-entry]'); if(!tr) return;
