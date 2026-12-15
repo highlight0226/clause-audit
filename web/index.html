@@ -395,6 +395,31 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
   justify-content:center;color:var(--muted);font-size:13px;z-index:100}
 @media(max-width:1080px){.gridhead{display:none}.row{grid-template-columns:1fr}
   .row>.cell+.cell{border-left:none;border-top:1px solid var(--line-2)}}
+/* 汇总合并页 */
+.mg-steps{display:flex;gap:10px;margin:18px 0}
+.mg-box{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:18px}
+.mg-hint{color:var(--ink-2);margin-bottom:12px}
+.mg-packs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.mg-pack{background:var(--accent-soft);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-size:12px}
+.mg-tools{display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.mg-tools select,.mg-tools input[type=text]{border:1px solid var(--line);border-radius:6px;padding:5px 8px;background:var(--surface);color:var(--ink)}
+.mg-groups{display:flex;flex-direction:column;gap:12px;margin:18px 0}
+.mg-group{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.mg-group.conflict{border-color:var(--danger)}
+.mg-ghead{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.mg-tag{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.mg-badge{font-size:11px;border-radius:4px;padding:1px 7px;background:var(--line-2);color:var(--ink-2)}
+.mg-group.conflict .mg-badge{background:var(--warn-soft);color:var(--danger)}
+.mg-props{display:flex;flex-direction:column;gap:10px}
+.mg-prop{border:1px solid var(--line-2);border-radius:6px;padding:9px 11px;background:var(--bg)}
+.mg-prop .lbl{font-size:12px;color:var(--muted);margin-bottom:5px}
+.mg-diff{font-family:var(--mono);font-size:12px;white-space:pre-wrap;max-height:160px;overflow:auto;border:1px solid var(--line-2);border-radius:4px;padding:6px 9px;background:var(--surface)}
+.mg-diff .del{color:var(--danger);background:rgba(163,58,51,.08)}
+.mg-diff .add{color:var(--accent-2);background:rgba(47,107,79,.09)}
+.mg-edit{width:100%;min-height:72px;font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--surface);color:var(--ink)}
+.mg-figs{display:flex;flex-wrap:wrap;gap:8px}
+.mg-fig{display:flex;align-items:center;gap:4px;font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:3px 7px}
+.mg-footer{display:flex;justify-content:flex-end;margin-top:18px}
 </style>
 </head>
 <body>
@@ -406,6 +431,8 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
     <span class="sub"><b id="stdName">—</b> · 条文 / 说明 / 核对记录</span>
     <select id="stdSel" class="stdsel" title="切换标准"></select>
     <button id="backToCatalog" class="btn ghost hidden" title="返回标准目录（所有标准卡片）">← 标准目录</button>
+    <button id="mergeBtn" class="btn hidden" style="margin-left:auto" title="多人审核成果的统合与校正（两步：统合 → 校正）">统合校正</button>
+    <button id="exportBtn" class="btn hidden" title="导出本人审核后的变化，生成审核成果包">导出审核与修改</button>
   </div>
   <div class="datarow">
     <button id="pickBtn" class="btn primary">选择标准目录 / 上级目录</button>
@@ -440,7 +467,9 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
         </select>
         <div class="progress"><div class="bar"><i id="pbar" style="width:0"></i></div><span id="ptext">0 / 0</span></div>
         <button class="btn" id="imgBtn">展开全部图</button>
-        <button class="btn" id="proofBtn" title="校对模式下可逐条修改编号栏，结论与标注暂时锁定">校对模式</button>
+        <button class="btn" id="proofBtn" title="校对模式下可逐条修改编号栏，结论与标注暂时锁定">校对正文</button>
+        <button class="btn ghost" id="exportChapterBtn" title="仅导出本章的审核与修改，生成成果包">导出审核与修改</button>
+        <button class="btn ghost" id="resetBtn" title="清除本章的审核结论、校对、标注与校对图片，恢复初始状态（不可撤销）">恢复初始</button>
         <button class="btn ghost" id="prev">←</button>
         <button class="btn ghost" id="next">→</button>
       </div>
@@ -515,6 +544,47 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
     <input id="markNote" class="hidden" placeholder="批注文字">
     <button type="button" data-mk="confirm" class="hidden">确认</button>
     <button type="button" data-mk="remove" title="移除选区内的标注">移除标注</button>
+  </div>
+</div>
+
+<div id="appMerge" class="wrap hidden">
+  <div class="brand">
+    <h1>统合校正</h1>
+    <span class="sub" id="mergeSub">第一步 · 统合</span>
+    <button id="mergeBack" class="btn ghost" style="margin-left:auto">← 返回目录</button>
+  </div>
+  <div class="mg-steps">
+    <button id="stepMerge" class="btn on">① 统合</button>
+    <button id="stepApply" class="btn" disabled>② 校正</button>
+  </div>
+  <div id="mgImport">
+    <div class="mg-box">
+      <div class="mg-hint">选择审核员导出的成果包：可多选单章包，或选一个「全部」包（自动展开）。</div>
+      <input type="file" id="mgFiles" multiple accept=".zip">
+      <button id="mgLoad" class="btn primary">导入并解析</button>
+      <span id="mgLoadMsg"></span>
+    </div>
+    <div id="mgPackList" class="mg-packs"></div>
+    <div id="mgReview" class="hidden">
+      <div id="mgStats" class="stats"></div>
+      <div class="mg-tools">
+        <label><input type="checkbox" id="mgFilterConflict"> 只看冲突</label>
+        <select id="mgFilterType"><option value="">全部类型</option><option value="record">审核记录</option><option value="check">文字校对</option><option value="image">图片</option><option value="relation">对应关系</option><option value="annotation">标注</option></select>
+        <button id="mgAcceptClean" class="btn">批量接受全部无冲突项</button>
+        <button id="mgDoMerge" class="btn primary">执行统合（写入叠加层）</button>
+      </div>
+      <div id="mgGroups" class="mg-groups"></div>
+    </div>
+  </div>
+  <div id="mgApply" class="hidden">
+    <div class="mg-box">
+      <div class="mg-hint">这一步把校对结果真正应用进原文 md 与截图目录（图片会迁入正式目录）。每一项可单独「执行」或「取消」：取消＝本条不应用、从列表移除，但 check.md 中的变化保留；也可批量自动执行剩余全部（遇到同名图片等异常仍会逐个弹窗让你确认）。</div>
+      <div class="mg-tools">
+        <button id="mgApplyAllAuto" class="btn primary">批量自动执行剩余全部</button>
+        <span id="mgApplyRemain" class="mg-tag"></span>
+      </div>
+    </div>
+    <div id="mgApplyList" class="mg-groups"></div>
   </div>
 </div>
 
@@ -1357,6 +1427,7 @@ function renderHome(){
   releaseImages();
   $('#relbar').classList.add('hidden');
   $('#appChapter').classList.add('hidden');
+  $('#appMerge').classList.add('hidden');
   $('#appHome').classList.remove('hidden');
   const sel=$('#stdSel');
   // 已加载的标准（manifests 里有汇总 md）显示「编号 · 中文名」；未加载的仍只显示编号，
@@ -1367,6 +1438,8 @@ function renderHome(){
   };
   // 选中了标准且有标准目录汇总 → 显示「← 标准目录」按钮，点它回所有标准卡片
   $('#backToCatalog').classList.toggle('hidden', !(S.std && Object.keys(S.catalog).length));
+  $('#exportBtn').classList.toggle('hidden', !S.std);
+  $('#mergeBtn').classList.toggle('hidden', !S.std);
   sel.innerHTML=S.standards.length
     ? '<option value="">— 请选择标准 —</option>'+S.standards.map(x=>`<option value="${esc(x.id)}"${x.id===S.std?' selected':''}>${esc(stdLabel(x.id))}</option>`).join('')
     : '<option value="">（未发现标准）</option>';
@@ -1891,16 +1964,18 @@ function imgDirFor(col,d){
   }
   return clean((S.chapter&&S.chapter.imageDir)||'1-正文条目_图片');
 }
-async function dropProofFile(name){
+async function dropProofFile(name,ctx){
   try{
     if(!name) return;
-    const dir=await S.chapter.handle.getDirectoryHandle(PROOF_IMG_DIR,{create:true});
+    const destH=(ctx&&ctx.h)||(S.chapter&&S.chapter.handle);
+    const dir=await destH.getDirectoryHandle(PROOF_IMG_DIR,{create:true});
     await dir.removeEntry(name);
   }catch(e){}
 }
 // 接受时把暂存在 校对图片/ 的图迁到该栏的正式截图目录（如 1-正文条目_图片/），链接随之改指。
 // 目标目录里已有同名文件：内容相同则问用户是否复用；不同或不要则返回 conflict 要求换名。
-async function promoteProofImage(item,newStem,dirRel){
+async function promoteProofImage(item,newStem,dirRel,ctx){
+  const destH=(ctx&&ctx.h)||(S.chapter&&S.chapter.handle);
   const src=String(item.path||'');
   if(!src.startsWith(PROOF_IMG_DIR+'/')) return item;          // 不在暂存区，原样返回
   const srcName=src.slice(PROOF_IMG_DIR.length+1);
@@ -1910,8 +1985,8 @@ async function promoteProofImage(item,newStem,dirRel){
   const name=base+ext;
   const rel=(dirRel?dirRel+'/':'')+name;
   try{
-    const sdir=await S.chapter.handle.getDirectoryHandle(PROOF_IMG_DIR,{create:true});
-    let ddir=S.chapter.handle;
+    const sdir=await destH.getDirectoryHandle(PROOF_IMG_DIR,{create:true});
+    let ddir=destH;
     for(const seg of String(dirRel||'').split('/').filter(Boolean)){
       ddir=await ddir.getDirectoryHandle(seg,{create:true});
     }
@@ -2276,8 +2351,9 @@ function replaceTableRow(text,id,newSection){
   const body=String(newSection||'').replace(/\r/g,'').replace(/\s+$/,'').split('\n');
   return lines.slice(0,s).concat(body,lines.slice(s+1)).join(eol);
 }
-async function writeEntrySection(col,id,newSection,isNew){
-  const fh=await S.chapter.handle.getFileHandle(col.file);
+async function writeEntrySection(col,id,newSection,isNew,ctx){
+  const destH=(ctx&&ctx.h)||(S.chapter&&S.chapter.handle);
+  const fh=await destH.getFileHandle(col.file);
   const text=await (await fh.getFile()).text();
   const level=col.heading==='##'?2:3;
   const isTable=isTableChapter(text,S.chapter);
@@ -3463,6 +3539,754 @@ if(typeof window.showDirectoryPicker!=='function'){
   $('#pickBtn').disabled=true;
   $('#dirLabel').textContent='当前浏览器不支持目录读写，请用 Chrome / Edge 打开本页面。';
 }
+
+/* ==================== 功能1：导出审核成果包 ====================
+ * 无基线：依赖内置初始态（审核记录恒为「**结论**：待核实」、校对叠加层为空、原文不可改）。
+ * 输出 zip：meta.json + changes.json + files/<章>/校对图片/*.png（store 模式，无压缩）。
+ * 逐章扫描当前已加载标准目录 S.dirHandles[S.std]，用户无需再选目录。
+ */
+const INITIAL_RECORD='**结论**：待核实';
+function crc32(buf){
+  let c, table=crc32.t;
+  if(!table){ table=crc32.t=new Uint32Array(256);
+    for(let n=0;n<256;n++){ c=n; for(let k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); table[n]=c>>>0; } }
+  let crc=0xFFFFFFFF;
+  for(let i=0;i<buf.length;i++) crc=table[(crc^buf[i])&0xFF]^(crc>>>8);
+  return (crc^0xFFFFFFFF)>>>0;
+}
+const enc=new TextEncoder();
+function zipStore(files){
+  // files: [{path, data: Uint8Array}] → Blob（ZIP store，无压缩）
+  const chunks=[], central=[]; let offset=0;
+  const u16=v=>[v&255,(v>>8)&255], u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>24)&255];
+  for(const f of files){
+    const name=enc.encode(f.path), data=f.data, crc=crc32(data), sz=data.length;
+    const FLAG=0x0800;  // bit11：文件名为 UTF-8，避免中文名在解压工具里乱码
+    const lfh=[...u32(0x04034b50),...u16(20),...u16(FLAG),...u16(0),...u16(0),...u16(0),
+      ...u32(crc),...u32(sz),...u32(sz),...u16(name.length),...u16(0)];
+    chunks.push(new Uint8Array(lfh),name,data);
+    const cdh=[...u32(0x02014b50),...u16(20),...u16(20),...u16(FLAG),...u16(0),...u16(0),...u16(0),
+      ...u32(crc),...u32(sz),...u32(sz),...u16(name.length),...u16(0),...u16(0),...u16(0),...u16(0),
+      ...u32(0),...u32(offset)];
+    central.push(new Uint8Array(cdh),name);   // 中央目录 = 46字节头 + 文件名
+    offset+=lfh.length+name.length+sz;
+  }
+  const cdSize=central.reduce((n,x)=>n+x.length,0), cdOff=offset;
+  const eocd=[...u32(0x06054b50),...u16(0),...u16(0),...u16(files.length),...u16(files.length),
+    ...u32(cdSize),...u32(cdOff),...u16(0)];
+  return new Blob([...chunks,...central,new Uint8Array(eocd)],{type:'application/zip'});
+}
+// 按章扫描变化：返回 packs[]（每个有变化的章一个：{cap,stat}）+ 汇总 stat。
+// cap = 单章变更包数据（meta/changes/files 来源），供 makePackZip 复用；onlyDir 时只扫指定章。
+async function scanChanges(onlyDir){
+  const base=S.dirHandles[S.std];
+  if(!base) throw new Error('当前标准目录句柄已失效，请重新选择目录');
+  const mid=S.meta||{};
+  const structure=(mid.chapters||[]).map(c=>c.dir+':'+(c.entries||0)).join('|');
+  const at=new Date().toISOString(), stampBase=at.replace(/[-:.TZ]/g,'').slice(0,14);
+  const packs=[];
+  const total={records:0,noteOnly:0,checks:0,images:0,relations:0,annotations:0,figs:0};
+  const chapters=onlyDir?S.chapters.filter(c=>c.dir===onlyDir):S.chapters;
+  for(const chap of chapters){
+    let h; try{ h=await base.getDirectoryHandle(chap.dir); }catch(e){ continue; }
+    const cap={std:S.std,chapter:chap.dir,structure,at,
+      id:stampBase+'-'+Math.random().toString(36).slice(2,6),
+      records:[],checks:[],images:[],relations:[],annotations:[],files:[]};
+    const st={records:0,noteOnly:0,checks:0,images:0,relations:0,annotations:0,figs:0};
+    // ① 审核记录：文本为空=分部标题跳过；恒等于初始模板=未改。
+    // 注意：有 relations.md 的章按「行号」索引，不能用正文 id 过滤。
+    const recs=parseRecord(await readText(h,chap.record||'0-审核记录.md'));
+    for(const id of Object.keys(recs)){
+      const text=String(recs[id]||'').trim();
+      if(!text || text===INITIAL_RECORD) continue;
+      cap.records.push({chapter:chap.dir,id,text});
+      st.records++;
+      if(/\*\*结论\*\*\s*[：:]\s*待核实/.test(text)) st.noteOnly++;
+    }
+    // ②③④ check.md
+    const ck=parseChecks(await readText(h,CHECK_FILE));
+    for(const item of ck.checks){ cap.checks.push({chapter:chap.dir,item}); st.checks++; }
+    for(const item of ck.relations){ cap.relations.push({chapter:chap.dir,item}); st.relations++; }
+    for(const item of ck.images){
+      const paths=(item.items||[]).map(x=>x.path||'').filter(p=>p.indexOf(PROOF_IMG_DIR+'/')===0);
+      const copied=[];
+      for(const p of paths){
+        try{
+          const blob=await (await resolveFile(h,p)).getFile();
+          const data=new Uint8Array(await blob.arrayBuffer());
+          const zipPath='files/'+chap.dir+'/'+p;
+          cap.files.push({path:zipPath,data}); copied.push(zipPath); st.figs++;
+        }catch(e){ /* 图片缺失跳过 */}
+      }
+      cap.images.push({chapter:chap.dir,item,files:copied}); st.images++;
+    }
+    // ⑤ annotations.md
+    const marks=parseMarks(await readText(h,S.annotationsFile||'annotations.md'));
+    if(marks.length){ cap.annotations.push({chapter:chap.dir,marks}); st.annotations++; }
+    if(st.records||st.checks||st.images||st.relations||st.annotations||st.figs){
+      packs.push({cap,stat:st});
+      for(const k in total) total[k]+=st[k];
+    }
+  }
+  return packs.length?{packs,stat:total}:{empty:true,stat:total};
+}
+// 把一个单章 cap 打成 zip；返回 {blob,name}。stamp 由调用方统一生成，保证同名批次一致。
+function makePackZip(cap,stamp){
+  const files=[
+    {path:'meta.json',data:enc.encode(JSON.stringify({id:cap.id,std:cap.std,schema:2,
+      chapter:cap.chapter,structure:cap.structure,at:cap.at,tool:APP_VERSION},null,2))},
+    {path:'changes.json',data:enc.encode(JSON.stringify({id:cap.id,std:cap.std,schema:2,
+      chapter:cap.chapter,records:cap.records,checks:cap.checks,images:cap.images,
+      relations:cap.relations,annotations:cap.annotations},null,2))},
+    ...cap.files,
+  ];
+  const tag='_'+String(cap.chapter).replace(/[^\w\u4e00-\u9fa5-]/g,'_');
+  return {blob:zipStore(files),name:cap.std+tag+'_审核成果包_'+stamp+'.zip'};
+}
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob); S.urls.push(url);
+  const a=document.createElement('a'); a.href=url; a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function statLine(st){
+  return '审核记录变更 '+st.records+' 条'+(st.noteOnly?'（其中 '+st.noteOnly+' 条结论仍待核实、仅写了备注）':'')+'\n'+
+    '文字校对 '+st.checks+' 条 · 图片校对 '+st.images+' 条 · 对应关系 '+st.relations+' 条\n'+
+    '文字标注 '+st.annotations+' 组 · 新增图片 '+st.figs+' 张';
+}
+function packStamp(at){ return at.slice(0,10).replace(/-/g,'')+'_'+at.slice(11,19).replace(/:/g,''); }
+// 章页面：仅导出本章，单章 zip（规则不变）
+async function exportChapterPack(dir){
+  if(!S.std){ toast('请先选择一个标准'); return; }
+  showLoading(true);
+  try{
+    const r=await scanChanges(dir);
+    if(r.empty){ toast('本章没有变化，无需导出'); return; }
+    if(!confirm('本章（'+dir+'）成果包统计：\n\n'+statLine(r.stat)+'\n\n确定导出？')) return;
+    const p=makePackZip(r.packs[0].cap,packStamp(r.packs[0].cap.at));
+    downloadBlob(p.blob,p.name);
+    toast('已导出本章成果包（'+r.stat.records+' 条记录变更，'+r.stat.figs+' 张图片）');
+  }catch(e){ toast('导出失败：'+e.message); }
+  finally{ showLoading(false); }
+}
+// 目录页：每个有变化的章各做一个单章包，再打成一个外层 zip（名称含「全部」）
+async function exportReviewPack(){
+  if(!S.std){ toast('请先选择一个标准'); return; }
+  showLoading(true);
+  try{
+    const r=await scanChanges();
+    if(r.empty){ toast('本标准没有变化，无需导出'); return; }
+    const lines=r.packs.map(p=>'· '+p.cap.chapter+'：'+p.stat.records+' 条记录 · '+p.stat.figs+' 张图片');
+    if(!confirm('共 '+r.packs.length+' 个章有变化，将分别生成变更包并打成一个「全部」zip：\n\n'+
+        lines.join('\n')+'\n\n合计 '+r.stat.records+' 条记录变更、'+r.stat.figs+' 张图片。\n确定导出？')) return;
+    const stamp=packStamp(r.packs[0].cap.at);
+    // zip 条目需要字节，逐个生成单章包并取字节
+    const filled=[];
+    for(const p of r.packs){
+      const one=makePackZip(p.cap,stamp);
+      filled.push({path:one.name,data:new Uint8Array(await one.blob.arrayBuffer())});
+    }
+    const outer=zipStore(filled);
+    downloadBlob(outer,S.std+'_全部_审核成果包_'+stamp+'.zip');
+    toast('已导出「全部」成果包（'+r.packs.length+' 个章，'+r.stat.records+' 条记录变更）');
+  }catch(e){ toast('导出失败：'+e.message); }
+  finally{ showLoading(false); }
+}
+$('#exportBtn').onclick=()=>exportReviewPack();
+
+/* ==================== 功能2 阶段B：包解析与聚合 ====================
+ * 解析功能1 产出的 store 模式 UTF-8 zip（「全部」包需递归解一层），
+ * 读 meta/changes/files，按 (章,类型,键) 聚合出冲突/无冲突清单。
+ */
+function u16at(b,o){ return b[o]|(b[o+1]<<8); }
+function u32at(b,o){ return (b[o]|(b[o+1]<<8)|(b[o+2]<<16)|(b[o+3]<<24))>>>0; }
+const dec=new TextDecoder('utf-8');
+// 解析 store zip → [{path,data:Uint8Array}]；压缩方式非0报错
+function unzipStore(buf){
+  const b=new Uint8Array(buf);
+  // 找 EOCD：从尾部倒查签名 0x06054b50
+  let e=-1;
+  for(let i=b.length-22;i>=Math.max(0,b.length-65558);i--){
+    if(u32at(b,i)===0x06054b50){ e=i; break; }
+  }
+  if(e<0) throw new Error('不是有效的 zip（找不到 EOCD）');
+  const count=u16at(b,e+10), cdOff=u32at(b,e+16);
+  const out=[]; let p=cdOff;
+  for(let i=0;i<count;i++){
+    if(u32at(b,p)!==0x02014b50) throw new Error('中央目录条目损坏 @'+p);
+    const method=u16at(b,p+10);
+    if(method!==0) throw new Error('不支持压缩方式 '+method+'（只支持 store）');
+    const nameLen=u16at(b,p+28), extraLen=u16at(b,p+30), commentLen=u16at(b,p+32);
+    const localOff=u32at(b,p+42);
+    const path=dec.decode(b.subarray(p+46,p+46+nameLen));
+    if(u32at(b,localOff)!==0x04034b50) throw new Error('本地文件头损坏：'+path);
+    const lName=u16at(b,localOff+26), lExtra=u16at(b,localOff+28);
+    const start=localOff+30+lName+lExtra;
+    // 从中央目录取压缩/原始大小（store 两者相等）
+    const sz=u32at(b,p+24);
+    out.push({path,data:b.slice(start,start+sz)});
+    p+=46+nameLen+extraLen+commentLen;
+  }
+  return out;
+}
+// 解析一个单章包 blob → {meta,changes,files:Map<相对path,Uint8Array>}
+function parseOnePack(entries){
+  let meta=null,changes=null; const files=new Map();
+  for(const en of entries){
+    const t=en.path;
+    if(t==='meta.json'){ try{ meta=JSON.parse(dec.decode(en.data)); }catch(e){ throw new Error('meta.json 解析失败'); } }
+    else if(t==='changes.json'){ try{ changes=JSON.parse(dec.decode(en.data)); }catch(e){ throw new Error('changes.json 解析失败'); } }
+    else if(t.startsWith('files/')) files.set(t,en.data);
+  }
+  if(!meta||!changes) throw new Error('包内缺 meta.json / changes.json');
+  return {meta,changes,files};
+}
+// 导入一批 File（含「全部」包）→ {packs:[{label,meta,changes,files}],errors:[]}
+async function loadChangePacks(fileList){
+  const packs=[],errors=[],seen=new Set();
+  for(const f of fileList){
+    try{
+      const entries=unzipStore(await f.arrayBuffer());
+      // 「全部」包：外层条目里含 .zip → 逐个再解
+      const nested=entries.filter(e=>e.path.toLowerCase().endsWith('.zip'));
+      const packsRaw=nested.length?nested.map(e=>({name:e.path,data:e.data})):[{name:f.name,data:await f.arrayBuffer()}];
+      for(const pr of packsRaw){
+        const one=parseOnePack(unzipStore(pr.data));
+        if(seen.has(one.meta.id)) continue;             // meta.id 去重
+        seen.add(one.meta.id);
+        let label=String(pr.name).replace(/\.zip$/i,'');
+        packs.push({label,meta:one.meta,changes:one.changes,files:one.files});
+      }
+    }catch(e){ errors.push(f.name+'：'+e.message); }
+  }
+  return {packs,errors};
+}
+// 同源校验：所有包 std / structure 一致
+function checkSameSource(packs){
+  if(!packs.length) return {ok:false,msg:'没有可合并的包'};
+  const std=packs[0].meta.std, st=packs[0].meta.structure;
+  const bad=packs.filter(p=>p.meta.std!==std||p.meta.structure!==st);
+  return bad.length?{ok:false,msg:'以下包与其余不同源（标准/版本不一致）：'+bad.map(p=>p.label).join('、')}
+                   :{ok:true,std,structure:st};
+}
+// 聚合：按 (章,类型,键) 分组
+function aggregateChanges(packs){
+  const map=new Map();
+  const add=(key,type,chapter,label,value,files)=>{
+    if(!map.has(key)) map.set(key,{key,type,chapter,proposals:[]});
+    map.get(key).proposals.push({label,value,files:files||[]});
+  };
+  for(const p of packs){
+    const c=p.changes,label=p.label;
+    for(const r of (c.records||[])) add('record|'+r.chapter+'|'+r.id,'record',r.chapter,label,r.text);
+    for(const x of (c.checks||[])) add('check|'+x.chapter+'|'+x.item.id+'|'+x.item.col,'check',x.chapter,label,x.item.text);
+    for(const x of (c.images||[])) add('image|'+x.chapter+'|'+x.item.id+'|'+x.item.col,'image',x.chapter,label,x.item.items||[],x.files||[]);
+    for(const x of (c.relations||[])) add('relation|'+x.chapter+'|'+x.item.row+'|'+x.item.col,'relation',x.chapter,label,x.item.new);
+    for(const x of (c.annotations||[])) for(const m of (x.marks||[]))
+      add('annotation|'+x.chapter+'|'+m.id+'|'+m.side+'|'+m.block+'|'+m.start,'annotation',x.chapter,label,m);
+  }
+  const groups=[];
+  for(const g of map.values()){
+    const vals=g.proposals.map(p=>JSON.stringify(p.value));
+    g.conflict=new Set(vals).size>1;
+    g.decision=null;                 // 由裁决界面填
+    groups.push(g);
+  }
+  groups.sort((a,b)=>(b.conflict-a.conflict)||a.key.localeCompare(b.key));
+  const stats={total:groups.length,conflict:groups.filter(g=>g.conflict).length,
+               clean:groups.filter(g=>!g.conflict).length};
+  return {groups,stats};
+}
+
+/* ==================== 功能2 阶段C：合并页 UI ==================== */
+const MG={packs:[],groups:[],stats:null,stage:'merge',decisions:{},merged:false};
+function openMerge(){
+  if(!S.std){ toast('请先选择/加载一个标准'); return; }
+  MG.packs=[]; MG.groups=[]; MG.stats=null; MG.decisions={}; MG.merged=false;
+  MG.stage='merge';
+  $('#appHome').classList.add('hidden'); $('#appChapter').classList.add('hidden');
+  $('#appMerge').classList.remove('hidden');
+  $('#mgImport').classList.remove('hidden'); $('#mgApply').classList.add('hidden');
+  $('#mgReview').classList.add('hidden'); $('#mgPackList').innerHTML='';
+  $('#mgFiles').value=''; $('#mgLoadMsg').textContent='';
+  setMergeStep('merge');
+  try{ history.pushState({v:'merge'},'','#merge'); }catch(e){}
+}
+function closeMerge(){
+  $('#appMerge').classList.add('hidden');
+  renderHome();
+}
+function setMergeStep(stage){
+  MG.stage=stage;
+  $('#stepMerge').classList.toggle('on',stage==='merge');
+  $('#stepApply').classList.toggle('on',stage==='apply');
+  $('#stepApply').disabled=!MG.merged;
+  $('#mgImport').classList.toggle('hidden',stage!=='merge');
+  $('#mgApply').classList.toggle('hidden',stage!=='apply');
+  $('#mergeSub').textContent=stage==='merge'?'第一步 · 统合':'第二步 · 校正';
+}
+async function mgLoadPacks(){
+  const files=Array.from($('#mgFiles').files||[]);
+  if(!files.length){ $('#mgLoadMsg').textContent='请先选择成果包'; return; }
+  showLoading(true);
+  try{
+    const res=await loadChangePacks(files);
+    const src=checkSameSource(res.packs);
+    if(!src.ok){ $('#mgLoadMsg').textContent=src.msg; MG.packs=[]; return; }
+    if(src.std!==S.std){ $('#mgLoadMsg').textContent='包的 standards 与当前标准不一致（包='+src.std+'，当前='+S.std+'）'; MG.packs=[]; return; }
+    MG.packs=res.packs; MG.decisions={}; MG.merged=false;
+    const agg=aggregateChanges(MG.packs); MG.groups=agg.groups; MG.stats=agg.stats;
+    $('#mgLoadMsg').textContent='已导入 '+MG.packs.length+' 个包'+(res.errors.length?'（'+res.errors.length+' 个失败：'+res.errors[0]+'）':'');
+    renderMgPackList(); renderMgReview();
+  }catch(e){ $('#mgLoadMsg').textContent='解析失败：'+e.message; }
+  finally{ showLoading(false); }
+}
+function renderMgPackList(){
+  $('#mgPackList').innerHTML=MG.packs.map((p,i)=>'<span class="mg-pack">'+esc(p.label)+'</span>').join('');
+}
+function valSummary(g){
+  const v=g.proposals[0]&&g.proposals[0].value;
+  if(g.type==='image') return (v||[]).length+' 张图';
+  if(g.type==='annotation') return esc(String(v&&v.note||v&&v.type||''));
+  return esc(String(v==null?'':v)).slice(0,80);
+}
+// 单条的预填内容：图片=所有提议图片的 path 数组；其余=第一提议值（字符串化）
+function mgPrefill(g){
+  if(g.type==='image'){
+    const paths=[];
+    for(const p of g.proposals) for(const im of (p.value||[])) if(im.path&&paths.indexOf(im.path)<0) paths.push(im.path);
+    return paths;
+  }
+  const v=g.proposals[0]&&g.proposals[0].value;
+  return typeof v==='string'?v:JSON.stringify(v==null?'':v,null,1);
+}
+// 取该条当前 decision（缺省 = 预填内容 + 待定状态，不写入字典）
+function mgDecision(g){
+  return MG.decisions[g.key]||{content:mgPrefill(g),status:'pending'};
+}
+function updateMgStats(){
+  if(!MG.stats) return;
+  const st=MG.stats;
+  const done=MG.groups.filter(g=>mgDecision(g).status!=='pending').length;
+  const exec=MG.groups.filter(g=>mgDecision(g).status==='execute').length;
+  $('#mgStats').innerHTML='<div class="stat"><div class="n">'+st.total+'</div><div class="k">变更总数</div></div>'+
+    '<div class="stat"><div class="n">'+st.conflict+'</div><div class="k">冲突</div></div>'+
+    '<div class="stat"><div class="n">'+done+'</div><div class="k">已裁决</div></div>'+
+    '<div class="stat"><div class="n">'+exec+'</div><div class="k">将执行</div></div>';
+}
+function renderMgReview(){
+  $('#mgReview').classList.remove('hidden');
+  renderMgGroups();
+}
+function renderMgGroups(){
+  updateMgStats();
+  const onlyConflict=$('#mgFilterConflict').checked, type=$('#mgFilterType').value;
+  const list=MG.groups.filter(g=>(!onlyConflict||g.conflict)&&(!type||g.type===type));
+  $('#mgGroups').innerHTML=list.map(g=>mgGroupHtml(g)).join('')||'<div class="mg-hint">没有符合条件的变更</div>';
+  updateMgExecBtn();
+}
+function mgGroupHtml(g){
+  const d=mgDecision(g);
+  const statusBadge=d.status==='execute'?'<span class="mg-badge">执行</span>':d.status==='skip'?'<span class="mg-badge">不执行</span>':'';
+  const head='<div class="mg-ghead"><span class="mg-badge">'+(g.conflict?'冲突':'无冲突')+'</span>'+
+    '<span class="mg-tag">'+esc(g.type)+' · '+esc(g.chapter)+'</span>'+
+    '<span class="mg-tag">'+esc(g.key)+'</span>'+statusBadge+'</div>';
+  let body='';
+  // 各提议原文（只读参考）
+  body+='<div class="mg-props">'+g.proposals.map((p,i)=>{
+    const val=typeof p.value==='string'?p.value:JSON.stringify(p.value,null,1);
+    return '<div class="mg-prop"><div class="lbl">'+esc(p.label)+(g.conflict?' · 版本 '+(i+1):'')+'</div>'+
+      '<div class="mg-diff">'+esc(val).replace(/\n/g,'<br>')+'</div></div>';
+  }).join('')+'</div>';
+  // 可编辑内容区：图片=勾选；其余=文本框
+  if(g.type==='image'){
+    const all=[];
+    for(const p of g.proposals) for(const im of (p.value||[])) if(im.path&&all.find(x=>x.path===im.path)==null) all.push(im);
+    const checked=Array.isArray(d.content)?d.content:mgPrefill(g);
+    body+='<div class="lbl" style="margin-top:8px">最终保留的图片（可勾选）：</div>'+
+      '<div class="mg-figs">'+all.map(im=>
+        '<label class="mg-fig"><input type="checkbox" data-mg-fig="'+esc(g.key)+'" value="'+esc(im.path)+'"'+(checked.indexOf(im.path)>=0?' checked':'')+'> '+esc(im.name||im.path)+'</label>').join('')+'</div>';
+  }else{
+    body+='<div class="lbl" style="margin-top:8px">内容（可修改，修改不影响裁决状态）：</div>'+
+      '<textarea class="mg-edit" data-mg-content="'+esc(g.key)+'">'+esc(typeof d.content==='string'?d.content:'')+'</textarea>';
+  }
+  // 预填按钮 + 状态下拉框
+  const opts=['<option value="pending"'+((d.status||'pending')==='pending'?' selected':'')+'>待定</option>',
+              '<option value="execute"'+(d.status==='execute'?' selected':'')+'>执行</option>',
+              '<option value="skip"'+(d.status==='skip'?' selected':'')+'>不执行</option>'];
+  const btns='<div class="mg-tools" style="margin:8px 0 0">'+
+    '<button class="btn mini" data-mg-act="prefill" data-key="'+esc(g.key)+'">预填</button>'+
+    '<label>裁决状态：<select class="mg-status" data-mg-status="'+esc(g.key)+'">'+opts.join('')+'</select></label></div>';
+  return '<div class="mg-group'+(g.conflict?' conflict':'')+'" data-group="'+esc(g.key)+'">'+head+body+btns+'</div>';
+}
+// 全非待定才允许执行；按钮上显示待定数量
+function updateMgExecBtn(){
+  const btn=$('#mgDoMerge'); if(!btn) return;
+  const pending=MG.groups.filter(g=>mgDecision(g).status==='pending').length;
+  btn.disabled=pending>0;
+  btn.textContent=pending?('执行统合（还有 '+pending+' 项待定）'):'执行统合（写入叠加层）';
+}
+
+/* ==================== 章节：恢复初始状态 ====================
+ * 清除本章的审核结论、文字/图片/对应关系校对、文字标注、校对图片，
+ * 回到「审核记录全为待核实、无 check.md、无 annotations.md、无校对图片」的初始态。
+ * 原文编号 md 与原始截图从不改写（校正已禁用），故无需处理。
+ * 不可撤销：需二次确认。
+ */
+async function removeIfExists(dir,name){
+  try{ await dir.getFileHandle(name); await dir.removeEntry(name); return true; }
+  catch(e){ return false; }
+}
+async function resetChapterToInitial(){
+  const c=S.chapter;
+  if(!c){ toast('请先打开一个章节'); return; }
+  if(!confirm('将本章恢复到初始状态：\n\n'+
+      '• 所有审核结论清空为「待核实」\n'+
+      '• 删除文字/图片/对应关系校对（check.md）\n'+
+      '• 删除文字标注（annotations.md）\n'+
+      '• 删除「校对图片/」里全部图片\n\n'+
+      '原文与原始截图不受影响。此操作不可撤销，确定继续？')) return;
+  showLoading(true);
+  try{
+    // 退出所有编辑态，避免 hasUnsavedEdits 拦截后续重新加载
+    for(const it of S.items){ if(it.editing){ it.editing=false; it.textarea=null; } }
+    // ① 审核记录：全部重置为待核实
+    const recs={};
+    for(const e of c.entries) recs[e.id]=INITIAL_RECORD;
+    const text=serializeRecords(recs,c.recordHeader);
+    const fh=await c.handle.getFileHandle(c.record||'0-审核记录.md',{create:true});
+    const w=await fh.createWritable(); await w.write(text); await w.close();
+    // ② 删除 check.md / annotations.md（初始不存在）
+    await removeIfExists(c.handle,CHECK_FILE);
+    await removeIfExists(c.handle,S.annotationsFile||'annotations.md');
+    // ③ 删除校对图片目录里的全部文件
+    try{
+      const dir=await c.handle.getDirectoryHandle(PROOF_IMG_DIR);
+      const names=[]; for await(const [name,h] of dir.entries()) if(h.kind==='file') names.push(name);
+      for(const name of names) await dir.removeEntry(name);
+    }catch(e){ /* 目录不存在则忽略 */ }
+    // ④ 释放图片 URL，避免残留
+    releaseImages();
+    // ⑤ 清掉本章缓存——loadChapter 见 c.entries 已存在会直接返回，不清就不重新读磁盘、页面不变
+    c.entries=null; c.checks=[]; c.imgOverrides={}; c.relOverrides=[]; c.marks=[];
+    S.items=[]; S.byId={}; S.query=''; S.status=''; S.searchRows=null;
+    toast('已恢复初始状态：'+c.dir);
+    // ⑥ 重新加载当前章
+    await openChapter(c.dir,null,'none');
+  }catch(e){ toast('恢复失败：'+e.message); showLoading(false); }
+}
+$('#resetBtn').onclick=resetChapterToInitial;
+$('#exportChapterBtn').onclick=()=>{
+  if(!S.chapter){ toast('请先打开一个章节'); return; }
+  exportChapterPack(S.chapter.dir);
+};
+
+/* ===== 功能2 阶段D：两步写回 ===== */
+// 按章取底稿目录句柄 + 章定义
+async function mgChapterCtx(dir){
+  const base=S.dirHandles[S.std];
+  const h=await base.getDirectoryHandle(dir);
+  const c=(S.chapters||[]).find(x=>x.dir===dir)||{dir,columns:[],imageDir:'1-正文条目_图片'};
+  return {h,c,dir};
+}
+// 第一步：把裁决后的变化写进底稿的叠加层（record/check/annotation + 图片暂存），不改原文
+async function applyMergeToDraft(){
+  const base=S.dirHandles[S.std];
+  if(!base) throw new Error('底稿目录句柄失效，请重新选择目录');
+  const byChapter=new Map();
+  for(const g of MG.groups){
+    const dec=mgDecision(g);
+    if(dec.status!=='execute') continue;   // 只写「执行」的
+    if(!byChapter.has(g.chapter)) byChapter.set(g.chapter,[]);
+    byChapter.get(g.chapter).push({g,dec});
+  }
+  let written=0;
+  for(const [dir,items] of byChapter){
+    const ctx=await mgChapterCtx(dir);
+    // 读底稿现有 check.md / record / annotations
+    const ck=parseChecks(await readText(ctx.h,CHECK_FILE));
+    const recs=parseRecord(await readText(ctx.h,ctx.c.record||'0-审核记录.md'));
+    const marks=parseMarks(await readText(ctx.h,S.annotationsFile||'annotations.md'));
+    const newChecks=[...(ck.checks||[])], newImages=[...(ck.images||[])], newRels=[...(ck.relations||[])];
+    for(const {g,dec} of items){
+      if(g.type==='record'){
+        let text=String(dec.content==null?'':dec.content);
+        const id=g.key.split('|')[2];
+        recs[id]=text; written++;
+      }else if(g.type==='check'){
+        const text=String(dec.content==null?'':dec.content);
+        const parts=g.key.split('|'), id=parts[2], col=Number(parts[3]);
+        const idx=newChecks.findIndex(x=>String(x.id)===id&&Number(x.col)===col);
+        const item={id,col,at:new Date().toISOString(),text};
+        if(idx>=0) newChecks[idx]=item; else newChecks.push(item);
+        written++;
+      }else if(g.type==='image'){
+        const parts=g.key.split('|'), id=parts[2], col=Number(parts[3]);
+        const checked=Array.isArray(dec.content)?dec.content:mgPrefill(g);
+        // 从包 files 里取被勾选的图片二进制，写入底稿 校对图片/（按文件名末段匹配）
+        const need=new Set(checked.map(cp=>cp.split('/').pop()));
+        const pdir=await ctx.h.getDirectoryHandle(PROOF_IMG_DIR,{create:true});
+        for(const p of MG.packs) for(const [zpath,data] of p.files){
+          const fn=zpath.split('/').pop();
+          if(!need.has(fn)) continue;
+          try{ const fh=await pdir.getFileHandle(fn,{create:true}); const w=await fh.createWritable(); await w.write(new Blob([data])); await w.close(); }catch(e){}
+        }
+        // 组装 items（保留原有非暂存图 + 勾选的暂存图）
+        const chosenItems=[];
+        for(const cp of checked){
+          const found=g.proposals.map(p=>(p.value||[]).find(x=>x.path===cp)).find(Boolean);
+          if(found) chosenItems.push(found);
+        }
+        const idx=newImages.findIndex(x=>String(x.id)===id&&Number(x.col)===col);
+        const item={id,col,at:new Date().toISOString(),items:chosenItems};
+        if(idx>=0) newImages[idx]=item; else newImages.push(item);
+        written++;
+      }else if(g.type==='annotation'){
+        const parts=g.key.split('|'), id=parts[2];
+        let m=null;
+        try{ m=typeof dec.content==='string'?JSON.parse(dec.content):dec.content; }catch(e){}
+        if(m&&typeof m==='object'){ const idx=marks.findIndex(x=>x.id===id&&x.side===m.side&&x.block===m.block&&x.start===m.start);
+          if(idx>=0) marks[idx]=m; else marks.push(m); written++; }
+      }else if(g.type==='relation'){
+        const parts=g.key.split('|'), row=Number(parts[2]), col=Number(parts[3]);
+        const nv=String(dec.content==null?'':dec.content);
+        const idx=newRels.findIndex(x=>Number(x.row)===row&&Number(x.col)===col);
+        const item={row,col,old:'',new:nv,at:new Date().toISOString()};
+        if(idx>=0) newRels[idx]=item; else newRels.push(item);
+        written++;
+      }
+    }
+    // 写回 record
+    const rfh=await ctx.h.getFileHandle(ctx.c.record||'0-审核记录.md',{create:true});
+    const rw=await rfh.createWritable(); await rw.write(serializeRecords(recs,ctx.c.recordHeader||'# 核对记录')); await rw.close();
+    // 写回 check.md（含 checks/images/relations）
+    const cfh=await ctx.h.getFileHandle(CHECK_FILE,{create:true});
+    const cw=await cfh.createWritable();
+    await cw.write(serializeChecks({num:ctx.c.num,title:ctx.c.title,dir:dir,checks:newChecks,images:newImages,relations:newRels}));
+    await cw.close();
+    // 写回 annotations
+    if(marks.length){
+      const afh=await ctx.h.getFileHandle(S.annotationsFile||'annotations.md',{create:true});
+      const aw=await afh.createWritable(); await aw.write(serializeMarks({num:ctx.c.num,title:ctx.c.title,dir:dir,marks})); await aw.close();
+    }
+  }
+  return written;
+}
+
+// 收集底稿各章 check.md 里待应用的项（第一步写入的），供第二步展示与执行
+async function collectApplyItems(){
+  const items=[];
+  for(const c of (S.chapters||[])){
+    let h; try{ h=await S.dirHandles[S.std].getDirectoryHandle(c.dir); }catch(e){ continue; }
+    const ck=parseChecks(await readText(h,CHECK_FILE));
+    for(const x of (ck.checks||[])) items.push({dir:c.dir,kind:'check',item:x,c});
+    for(const x of (ck.images||[])) items.push({dir:c.dir,kind:'image',item:x,c});
+  }
+  return items;
+}
+function renderMgApplyList(){
+  const box=$('#mgApplyList');
+  updateMgApplyRemain();
+  if(!MG.applyItems||!MG.applyItems.length){ box.innerHTML='<div class="mg-hint">没有待应用的校正项（已全部处理，或无文字/图片校对）。</div>'; return; }
+  box.innerHTML=MG.applyItems.map((a,i)=>{
+    const t=a.kind==='check'?String(a.item.text||'').slice(0,160):((a.item.items||[]).length+' 张图');
+    return '<div class="mg-group" data-apply="'+i+'"><div class="mg-ghead">'+
+      '<span class="mg-badge">'+(a.kind==='check'?'文字':'图片')+'</span>'+
+      '<span class="mg-tag">'+esc(a.dir)+' · '+esc(a.item.id)+' · 栏'+esc(a.item.col)+'</span></div>'+
+      '<div class="mg-diff">'+esc(t)+'</div>'+
+      '<div class="mg-tools" style="margin:8px 0 0">'+
+        '<button class="btn mini primary" data-apply-act="exec" data-idx="'+i+'">执行</button>'+
+        '<button class="btn mini" data-apply-act="cancel" data-idx="'+i+'">取消</button>'+
+      '</div></div>';
+  }).join('');
+}
+// 单项执行：写回原文/图片目录，并从该章 check.md 移除对应覆盖项
+// 执行单项校正的核心。askConfirm=true 单项执行（逐条确认）；false 批量自动（异常仍弹窗）
+// 返回 true=成功应用（调用方负责从列表移除），false=放弃/失败
+async function doApplyItem(a,askConfirm){
+  const ctx=await mgChapterCtx(a.dir);
+  const {item,kind}=a, col=(ctx.c.columns||[]).find(x=>String(x.num)===String(item.col));
+  if(!col){ toast('找不到栏定义：'+a.dir+' 栏'+item.col); return false; }
+  if(kind==='check'&&askConfirm&&!confirm('执行校正（写入原文 md）：'+a.dir+' · '+item.id+' 栏'+item.col+'？')) return false;
+  const ok=kind==='check'?await applyOneCheck(item,col,ctx):await applyOneImage(item,col,ctx,!askConfirm);
+  if(ok===false) return false;
+  // 从该章 check.md 移除已应用项
+  const ck=parseChecks(await readText(ctx.h,CHECK_FILE));
+  if(kind==='check') ck.checks=(ck.checks||[]).filter(x=>!(x.id===item.id&&Number(x.col)===Number(item.col)));
+  else ck.images=(ck.images||[]).filter(x=>!(x.id===item.id&&Number(x.col)===Number(item.col)));
+  const cfh=await ctx.h.getFileHandle(CHECK_FILE,{create:true});
+  const cw=await cfh.createWritable();
+  await cw.write(serializeChecks({num:ctx.c.num,title:ctx.c.title,dir:a.dir,checks:ck.checks||[],images:ck.images||[],relations:ck.relations||[]}));
+  await cw.close();
+  return true;
+}
+function updateMgApplyRemain(){
+  const el=$('#mgApplyRemain'); if(el) el.textContent='剩余 '+(MG.applyItems?MG.applyItems.length:0)+' 项';
+}
+async function mgApplyOne(idx){
+  const a=MG.applyItems[idx]; if(!a) return;
+  showLoading(true);
+  try{
+    if(await doApplyItem(a,true)){
+      MG.applyItems.splice(idx,1); renderMgApplyList();
+      toast('已执行：'+a.dir+' · '+a.item.id);
+    }
+  }catch(e){ toast('执行失败：'+e.message); }
+  finally{ showLoading(false); }
+}
+// 批量自动执行剩余全部：不逐项确认，但撞名等异常由 promote 内部弹窗处理
+async function mgApplyAllAuto(){
+  if(!MG.merged){ toast('请先完成第一步统合'); return; }
+  if(!MG.applyItems||!MG.applyItems.length){ toast('没有待执行的校正项'); return; }
+  if(!confirm('批量自动执行剩余 '+MG.applyItems.length+' 项校正？\n\n将直接写入原文 md 并 promote 图片；遇到同名图片等异常仍会逐个弹窗让你确认。')) return;
+  showLoading(true);
+  let done=0,fail=0;
+  try{
+    const queue=MG.applyItems.slice();
+    for(const a of queue){
+      try{
+        if(await doApplyItem(a,false)){ done++; const i=MG.applyItems.indexOf(a); if(i>=0) MG.applyItems.splice(i,1); }
+        else fail++;
+      }catch(e){ toast('执行失败（'+a.dir+' '+a.item.id+'）：'+e.message); fail++; }
+    }
+    renderMgApplyList();
+    toast('批量执行完成：成功 '+done+'，未执行 '+fail+'。');
+  }finally{ showLoading(false); }
+}
+// 单项取消：不执行、从列表移除，但保留 check.md 里的变化
+function mgCancelApply(idx){
+  const a=MG.applyItems[idx]; if(!a) return;
+  if(!confirm('取消本条校正？该项将从列表移除，但 check.md 中的变化会保留，日后仍可处理。')) return;
+  MG.applyItems.splice(idx,1); renderMgApplyList();
+  toast('已取消：'+a.dir+' · '+a.item.id+'（check 变化保留）');
+}
+// 应用一条文字校对：写回原文该栏该条
+async function applyOneCheck(item,col,ctx){
+  const fh=await ctx.h.getFileHandle(col.file);
+  const text=await (await fh.getFile()).text();
+  const level=col.heading==='##'?2:3;
+  const isNew=!new RegExp('^#{#,'+level+'}\\s+'+escRe(String(item.id))+'\\b','m').test(text);
+  await writeEntrySection(col,item.id,item.text,false,ctx);
+  return true;
+}
+// 应用一条图片校对：把暂存图 promote 到正式目录；异常（撞名）必须逐个确认
+async function applyOneImage(item,col,ctx,auto){
+  const newItems=[];
+  for(const im of (item.items||[])){
+    if(!String(im.path||'').startsWith(PROOF_IMG_DIR+'/')){ newItems.push(im); continue; }
+    const dirRel=String(col.imageDir||(col.file?String(col.file).replace(/\.md$/i,'')+'_图片':'1-正文条目_图片')).replace(/^\/+|\/+$/g,'');
+    let out=await promoteProofImage(im,null,dirRel,ctx);
+    if(out&&out.conflict){
+      // 撞名：绝不自动决定，逐个弹窗让用户输入新名字
+      let ok=false;
+      while(!ok){
+        const typed=prompt('图片撞名：'+out.conflict+'\n\n请输入一个新文件名（含扩展名），或留空跳过本张：', '');
+        if(!typed||!typed.trim()) return false;
+        out=await promoteProofImage(im,typed.trim().replace(/\.[^.]+$/,'')||typed.trim(),dirRel,ctx);
+        if(out&&out.conflict){ continue; }
+        ok=true;
+      }
+    }
+    if(out&&out.srcToDrop) await dropProofFile(out.srcToDrop,ctx);
+    newItems.push(out&&out.path?{name:out.name||im.name,path:out.path}:im);
+  }
+  // 把 promote 后的图片列表写回原文该条（这才是真正"应用"：原文 md 指向正式目录）
+  await mgRewriteEntryImages(ctx,col,item.id,newItems);
+  return true;
+}
+// 读原文该条段 → 用 replaceImages 替换图片行 → 写回原文 md
+async function mgRewriteEntryImages(ctx,col,id,items){
+  const fh=await ctx.h.getFileHandle(col.file);
+  const text=await (await fh.getFile()).text();
+  const level=col.heading==='##'?2:3;
+  const lines=text.split(/\r?\n/), eol=text.includes('\r\n')?'\r\n':'\n';
+  const re=new RegExp('^#{'+level+'}\\s+'+escRe(String(id))+'\\b');
+  let s=-1,e=lines.length;
+  for(let i=0;i<lines.length;i++){ if(re.test(lines[i])){ s=i; break; } }
+  if(s<0) return;                       // 原文没这条（新建条目场景），跳过
+  for(let i=s+1;i<lines.length;i++){
+    if(new RegExp('^#{1,'+level+'}\\s+').test(lines[i])){ e=i; break; }
+  }
+  const oldSection=lines.slice(s,e).join('\n');
+  const newSection=replaceImages(oldSection,items,col,'');
+  const out=lines.slice(0,s).concat(newSection.split('\n'),lines.slice(e)).join(eol);
+  const w=await fh.createWritable(); await w.write(out); await w.close();
+}
+
+/* ===== 合并页事件 ===== */
+$('#mergeBtn').onclick=openMerge;
+$('#mergeBack').onclick=closeMerge;
+$('#mgLoad').onclick=mgLoadPacks;
+$('#mgFilterConflict').onchange=renderMgGroups;
+$('#mgFilterType').onchange=renderMgGroups;
+$('#stepMerge').onclick=()=>setMergeStep('merge');
+$('#stepApply').onclick=()=>{ if(MG.merged) setMergeStep('apply'); };
+// 取/建 decision，保留现有 status
+function mgEnsureDec(g){
+  if(!MG.decisions[g.key]) MG.decisions[g.key]=mgDecision(g);
+  return MG.decisions[g.key];
+}
+$('#mgGroups').addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-mg-act="prefill"]'); if(!b) return;
+  const key=b.dataset.key, g=MG.groups.find(x=>x.key===key); if(!g) return;
+  // 预填：只重置内容，不改裁决状态
+  const d=mgEnsureDec(g); d.content=mgPrefill(g);
+  renderMgGroups(); toast(g.key+' 内容已设为预填（裁决状态未变）');
+});
+// 内容编辑：只改 content，不动 status；不重绘清单（保留焦点/光标）
+$('#mgGroups').addEventListener('input',ev=>{
+  const t=ev.target;
+  if(t.matches('[data-mg-content]')){
+    const g=MG.groups.find(x=>x.key===t.dataset.mgContent); if(!g) return;
+    mgEnsureDec(g).content=t.value;
+  }else if(t.matches('[data-mg-fig]')){
+    const g=MG.groups.find(x=>x.key===t.dataset.mgFig); if(!g) return;
+    const d=mgEnsureDec(g);
+    if(!Array.isArray(d.content)) d.content=mgPrefill(g);
+    const checked=Array.from(document.querySelectorAll('[data-mg-fig="'+CSS.escape(g.key)+'"]:checked')).map(x=>x.value);
+    d.content=checked;
+  }
+});
+// 状态下拉：只改 status，只更新统计与执行按钮
+$('#mgGroups').addEventListener('change',ev=>{
+  const t=ev.target; if(!t.matches('[data-mg-status]')) return;
+  const g=MG.groups.find(x=>x.key===t.dataset.mgStatus); if(!g) return;
+  mgEnsureDec(g).status=t.value;
+  updateMgStats(); updateMgExecBtn();
+});
+$('#mgAcceptClean').onclick=()=>{
+  let n=0;
+  for(const g of MG.groups) if(!g.conflict&&mgDecision(g).status==='pending'){
+    const d=mgEnsureDec(g); d.status='execute'; n++;
+  }
+  updateMgStats(); updateMgExecBtn(); toast('已将 '+n+' 项无冲突变更设为「执行」');
+};
+$('#mgDoMerge').onclick=async()=>{
+  if(!MG.groups.length){ toast('请先导入成果包'); return; }
+  const pending=MG.groups.filter(g=>mgDecision(g).status==='pending').length;
+  if(pending){
+    toast('还有 '+pending+' 项状态为「待定」，请先把所有项设为「执行」或「不执行」');
+    return;
+  }
+  const n=MG.groups.filter(g=>mgDecision(g).status==='execute').length;
+  if(!n){ toast('没有要执行的变更'); return; }
+  if(!confirm('即将把 '+n+' 项变更写入底稿目录的叠加层（审核记录 / check.md / annotations.md / 校对图片）。\n\n'+
+      '原文 md 不会改动，第二步「校正」才会写原文。\n确定执行统合？')) return;
+  showLoading(true);
+  try{
+    const done=await applyMergeToDraft();
+    MG.merged=true; setMergeStep('apply');
+    MG.applyItems=await collectApplyItems(); renderMgApplyList();
+    toast('统合完成：'+done+' 项写入叠加层。请进入「② 校正」。');
+  }catch(e){ toast('统合失败：'+e.message); }
+  finally{ showLoading(false); }
+};
+$('#mgApplyAllAuto').onclick=mgApplyAllAuto;
+$('#mgApplyList').addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-apply-act]'); if(!b) return;
+  const idx=Number(b.dataset.idx);
+  if(b.dataset.applyAct==='exec') mgApplyOne(idx);
+  else mgCancelApply(idx);
+});
 </script>
 </body>
 </html>
