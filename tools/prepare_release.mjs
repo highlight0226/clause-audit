@@ -61,8 +61,10 @@ function main() {
   const readme = readFileSync(README, 'utf8');
   if (!readme.includes('当前版本 **v')) fail('README.md 里找不到「当前版本 **vX.Y.Z**」');
   let readmeNew = readme.replace(/当前版本 \*\*v\d+\.\d+\.\d+\*\*/, `当前版本 **${tag}**`);
-  const anchor = '|---|---|\n';
-  if (!readmeNew.includes(anchor)) fail('README.md 里找不到版本表表头');
+  // 版本表锚点必须带表头：README 前面还有其他 |---|---| 表格（如「情况/处理」），
+  // 只匹配分隔线会把版本行插错表。用完整表头定位。
+  const anchor = '| 版本 | 主要内容 |\n|---|---|\n';
+  if (!readmeNew.includes(anchor)) fail('README.md 里找不到版本表表头（| 版本 | 主要内容 |）');
   readmeNew = readmeNew.replace(anchor, anchor + `| ${tag} | ${desc} |\n`);
 
   const changed = webNew !== web || readmeNew !== readme;
