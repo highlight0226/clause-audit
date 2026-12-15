@@ -420,6 +420,9 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
 .mg-figs{display:flex;flex-wrap:wrap;gap:8px}
 .mg-fig{display:flex;align-items:center;gap:4px;font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:3px 7px}
 .mg-footer{display:flex;justify-content:flex-end;margin-top:18px}
+.mg-thumb{width:96px;height:96px;object-fit:contain;border:1px solid var(--line);border-radius:4px;cursor:zoom-in;background:var(--surface);padding:2px}
+.mg-zoom{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+.mg-zoom img{max-width:92vw;max-height:92vh;object-fit:contain;background:var(--surface)}
 </style>
 </head>
 <body>
@@ -586,6 +589,7 @@ mark.mk{background:#ffe9a8;color:inherit;padding:0 1px;border-radius:2px}
     </div>
     <div id="mgApplyList" class="mg-groups"></div>
   </div>
+  <div id="mgZoom" class="mg-zoom hidden"><img id="mgZoomImg" alt="图片预览"></div>
 </div>
 
 <script>
@@ -650,6 +654,16 @@ function withStatus(text,st){
 }
 function stripStatus(text){
   return String(text||'').split('\n').filter(l=>!/^\s*\*\*结论\*\*\s*[：:]/.test(l)).join('\n').trim();
+}
+// 条款标题行（### 编号 标题名）是结构化内容：编辑框里不显示、保存时原样拼回。
+function headingOf(raw){
+  const ln=String(raw||'').split(/\r?\n/).find(l=>/^#{1,3}\s+\S/.test(l));
+  return ln?ln.trim():'';
+}
+function stripHeading(raw){
+  const lines=String(raw||'').split(/\r?\n/);
+  const i=lines.findIndex(l=>/^#{1,3}\s+\S/.test(l));
+  return i<0?lines.join('\n'):lines.slice(0,i).concat(lines.slice(i+1)).join('\n').replace(/^\n+/,'').trim();
 }
 function sortKey(k){ const nums=(String(k).match(/\d+/g)||[]).map(Number); return [nums,String(k)]; }
 function cmpKey(a,b){
@@ -1781,17 +1795,18 @@ function renderRecord(item){
   item.recCell.innerHTML=chipsHtml(st,false)+`<div class="rec-edit"><textarea spellcheck="false" placeholder="核对结论、问题描述、整改措施…（支持 Markdown）"></textarea>
     <div class="rec-actions"><button class="btn primary" data-done>完成</button><button class="btn" data-cancel>取消</button><span class="state"></span></div></div>`;
   const ta=item.recCell.querySelector('textarea');
-  ta.value=rec; item.textarea=ta;
+  item.status=statusOf(rec)||'待核实';       // 结论由按钮管理，不进 textarea
+  ta.value=stripStatus(rec); item.textarea=ta;
   const stateEl=item.recCell.querySelector('.state');
+  const dirty=()=>stripStatus(item.saved)!==ta.value.trim()||item.status!==statusOf(item.saved);
   ta.addEventListener('input',()=>{
-    const dirty=ta.value.trim()!==item.saved.trim();
-    stateEl.textContent=dirty?'未保存':'';
-    stateEl.className='state'+(dirty?' ok':'');
-    syncChips(item.recCell,statusOf(ta.value));
+    stateEl.textContent=dirty()?'未保存':'';
+    stateEl.className='state'+(dirty()?' ok':'');
   });
   const finish=async()=>{
-    const text=ta.value.trim();
-    if(text===item.saved.trim()){ item.editing=false; renderRecord(item); return; }
+    // 结论行由工具拼回，用户改不到；只保存 textarea 里的正文 + 按钮选的结论
+    const text=withStatus(ta.value.trim(),item.status);
+    if(!dirty()){ item.editing=false; renderRecord(item); return; }
     stateEl.textContent='保存中…'; stateEl.className='state';
     try{
       item.saved=text; item.entry.record=text;
@@ -1844,14 +1859,19 @@ async function writeRecords(){
   await w.write(text); await w.close();
 }
 function setStatus(item,st){
-  // 结论只能在「编辑本条」打开后修改；未编辑时按钮是 disabled，不会走到这里。
+  // 结论由按钮管理，不出现在 textarea 里，用户无法通过改文字改结论。
   if(!item.editing||!item.textarea) return;
-  const t=withStatus(item.textarea.value,st);
-  if(t===item.textarea.value) return;
-  item.textarea.value=t; item.textarea.dispatchEvent(new Event('input'));
+  if(item.status===st) return;
+  item.status=st;
+  syncChips(item.recCell,st);
+  const stateEl=item.recCell.querySelector('.state');
+  if(stateEl){
+    const dirty=stripStatus(item.saved)!==item.textarea.value.trim()||item.status!==statusOf(item.saved);
+    stateEl.textContent=dirty?'未保存':''; stateEl.className='state'+(dirty?' ok':'');
+  }
 }
 async function saveEditing(){
-  const items=S.items.filter(x=>x.editing&&x.finish&&x.textarea&&x.textarea.value.trim()!==x.saved.trim());
+  const items=S.items.filter(x=>x.editing&&x.finish&&x.textarea&&recDirty(x));
   for(const it of items) await it.finish();
 }
 async function loadImages(cell,imgs,page){
@@ -1884,8 +1904,13 @@ function releaseImages(){
   for(const u of S.urls) URL.revokeObjectURL(u);
   S.urls=[];
 }
+// 编辑态是否真有改动：结论由按钮管理（item.status），textarea 只含正文。
+function recDirty(it){
+  if(!it.textarea) return false;
+  return stripStatus(it.saved)!==it.textarea.value.trim()||(it.status||statusOf(it.saved))!==statusOf(it.saved);
+}
 function hasUnsavedEdits(){
-  return S.items.some(it=>it.editing&&it.textarea&&it.textarea.value.trim()!==it.saved.trim());
+  return S.items.some(it=>it.editing&&recDirty(it));
 }
 /* ---------- 图片校对：上传 / 替换 / 删除（记入 check.md 的 images[]） ----------
  * 规则：校对期间的新图先暂存「校对图片/」，编号 md 与原始截图都不改；
@@ -3328,7 +3353,8 @@ $('#rows').addEventListener('click',async ev=>{
     const tmp=document.createElement('div'); tmp.innerHTML=renderCell(it.entry,col,idx);
     const fresh=tmp.firstChild; cell.replaceWith(fresh);
     const ta=fresh.querySelector('.proof-ta');
-    if(ta){ ta.value=d.raw||''; ta.focus(); }
+    // 标题（条款编号）与截图行都是结构化内容：编辑框里不显示、不允许改，保存时由工具拼回。
+    if(ta){ ta.value=stripHeading(replaceImages(d.raw||'',[],col,'')); ta.focus(); }
     return;
   }
   const cancel=ev.target.closest('[data-proof-cancel]');
@@ -3352,22 +3378,31 @@ $('#rows').addEventListener('click',async ev=>{
     const col=S.chapter.columns[idx];
     const eid=ta.dataset.id||it.entry.id;
     const entry={id:eid,col:col.num};
-    const oldRaw=(colEntry(it,col.num,eid)||{}).raw||'';
-    if(ta.value.trim()===oldRaw.trim()){
+    const d0=colEntry(it,col.num,eid);
+    const oldRaw=(d0||{}).raw||'';
+    // 原文截图行是结构化内容：编辑框里不显示也不允许改；
+    // 图片以「覆盖层」或「原文 md 截图」为准，忽略 textarea 里的截图行，只保留纯文字修改。
+    const p0=parseEntryRaw(ta.value);
+    const ov0=(S.chapter.imgOverrides||{})[entry.id+'|'+col.num];
+    const baseRaw=(d0||{}).rawOrig||(d0||{}).raw||'';
+    const baseImgs0=parseEntryRaw(baseRaw).images;
+    const protectedImgs0=ov0?(ov0.items||[]):baseImgs0;
+    // 标题行用原文 md（新建条目用 check 里的标题）原样拼回，用户改不到编号
+    const head=headingOf(baseRaw)||((d0||{}).heading||'');
+    const bodyWithImgs=replaceImages(stripHeading(ta.value),protectedImgs0,col,p0.page||(d0||{}).page||'');
+    const safeText0=head?(head+'\n\n'+bodyWithImgs):bodyWithImgs;
+    if(safeText0.trim()===oldRaw.trim()){
       S.proofEd=null;
       const tmp=document.createElement('div'); tmp.innerHTML=renderCell(it.entry,col,idx);
       cell.replaceWith(tmp.firstChild); return;
     }
     stateEl.textContent='保存中…';
     try{
-      const p=parseEntryRaw(ta.value);
-      const d=colEntry(it,col.num,eid);
-      d.blocks=p.blocks; d.images=p.images; d.page=p.page; d.raw=ta.value;
-      // 若该栏做过图片校对，图片仍以覆盖列表为准，避免改文字把图片改动冲掉。
-      const ov=(S.chapter.imgOverrides||{})[entry.id+'|'+col.num];
-      if(ov) d.images=(ov.items||[]).slice();
+      const safeText=safeText0;
+      const sp=parseEntryRaw(safeText);
+      d0.blocks=sp.blocks; d0.images=protectedImgs0.slice(); d0.page=sp.page||d0.page; d0.raw=safeText;
       S.chapter.checks=(S.chapter.checks||[]).filter(x=>!(x.id===entry.id&&Number(x.col)===Number(col.num)));
-      S.chapter.checks.push({id:entry.id,col:col.num,at:new Date().toISOString(),text:ta.value});
+      S.chapter.checks.push({id:entry.id,col:col.num,at:new Date().toISOString(),text:safeText});
       await writeChecks();
       it.row.dataset.search=rowSearchText(it.entry);
       S.searchRows=null;                    // 全局搜索缓存失效
@@ -3798,9 +3833,15 @@ function aggregateChanges(packs){
 }
 
 /* ==================== 功能2 阶段C：合并页 UI ==================== */
-const MG={packs:[],groups:[],stats:null,stage:'merge',decisions:{},merged:false};
+const MG={packs:[],groups:[],stats:null,stage:'merge',decisions:{},merged:false,urls:[],figUrls:new Map()};
+function mgReleaseUrls(){ for(const u of MG.urls) URL.revokeObjectURL(u); MG.urls=[]; MG.figUrls=new Map(); }
+// 给图片二进制建 blob URL（统合阶段来自包 files，校正阶段来自底稿目录）
+function mgFigUrl(data){
+  const u=URL.createObjectURL(new Blob([data])); MG.urls.push(u); return u;
+}
 function openMerge(){
   if(!S.std){ toast('请先选择/加载一个标准'); return; }
+  mgReleaseUrls();
   MG.packs=[]; MG.groups=[]; MG.stats=null; MG.decisions={}; MG.merged=false;
   MG.stage='merge';
   $('#appHome').classList.add('hidden'); $('#appChapter').classList.add('hidden');
@@ -3813,6 +3854,7 @@ function openMerge(){
 }
 function closeMerge(){
   $('#appMerge').classList.add('hidden');
+  mgReleaseUrls();
   renderHome();
 }
 function setMergeStep(stage){
@@ -3835,6 +3877,27 @@ async function mgLoadPacks(){
     if(src.std!==S.std){ $('#mgLoadMsg').textContent='包的 standards 与当前标准不一致（包='+src.std+'，当前='+S.std+'）'; MG.packs=[]; return; }
     MG.packs=res.packs; MG.decisions={}; MG.merged=false;
     const agg=aggregateChanges(MG.packs); MG.groups=agg.groups; MG.stats=agg.stats;
+    // 建图片预览 URL（按文件名末段索引）：
+    // ① 包内二进制——只有校对暂存图（校对图片/）会被打进包；
+    // ② 包里没有的原图（正式截图，如 1-正文条目_图片/a.png）——从底稿目录读取。
+    MG.figUrls=new Map();
+    for(const p of MG.packs) for(const [zpath,data] of p.files){
+      const fn=zpath.split('/').pop();
+      if(!MG.figUrls.has(fn)) MG.figUrls.set(fn,mgFigUrl(data));
+    }
+    for(const g of MG.groups){
+      if(g.type!=='image') continue;
+      for(const p of g.proposals) for(const im of (p.value||[])){
+        const ipath=String(im.path||''), fn=ipath.split('/').pop();
+        if(!fn||MG.figUrls.has(fn)||ipath.startsWith(PROOF_IMG_DIR+'/')) continue;
+        // 原图：从底稿对应章读取
+        try{
+          const h=await S.dirHandles[S.std].getDirectoryHandle(g.chapter);
+          const blob=await (await resolveFile(h,ipath)).getFile();
+          MG.figUrls.set(fn,mgFigUrl(await blob.arrayBuffer()));
+        }catch(e){ /* 底稿缺该图则跳过预览 */}
+      }
+    }
     $('#mgLoadMsg').textContent='已导入 '+MG.packs.length+' 个包'+(res.errors.length?'（'+res.errors.length+' 个失败：'+res.errors[0]+'）':'');
     renderMgPackList(); renderMgReview();
   }catch(e){ $('#mgLoadMsg').textContent='解析失败：'+e.message; }
@@ -3902,9 +3965,14 @@ function mgGroupHtml(g){
     const all=[];
     for(const p of g.proposals) for(const im of (p.value||[])) if(im.path&&all.find(x=>x.path===im.path)==null) all.push(im);
     const checked=Array.isArray(d.content)?d.content:mgPrefill(g);
-    body+='<div class="lbl" style="margin-top:8px">最终保留的图片（可勾选）：</div>'+
-      '<div class="mg-figs">'+all.map(im=>
-        '<label class="mg-fig"><input type="checkbox" data-mg-fig="'+esc(g.key)+'" value="'+esc(im.path)+'"'+(checked.indexOf(im.path)>=0?' checked':'')+'> '+esc(im.name||im.path)+'</label>').join('')+'</div>';
+    body+='<div class="lbl" style="margin-top:8px">最终保留的图片（可勾选，点图看大图）：</div>'+
+      '<div class="mg-figs">'+all.map(im=>{
+        const fn=String(im.path||'').split('/').pop();
+        const url=MG.figUrls.get(fn);
+        return '<label class="mg-fig"><input type="checkbox" data-mg-fig="'+esc(g.key)+'" value="'+esc(im.path)+'"'+(checked.indexOf(im.path)>=0?' checked':'')+'> '+
+          (url?'<img class="mg-thumb" data-mg-zoom="'+esc(url)+'" src="'+esc(url)+'" alt="'+esc(fn)+'">':'')+
+          '<span>'+esc(im.name||fn)+'</span></label>';
+      }).join('')+'</div>';
   }else{
     body+='<div class="lbl" style="margin-top:8px">内容（可修改，修改不影响裁决状态）：</div>'+
       '<textarea class="mg-edit" data-mg-content="'+esc(g.key)+'">'+esc(typeof d.content==='string'?d.content:'')+'</textarea>';
@@ -4079,7 +4147,24 @@ async function collectApplyItems(){
     let h; try{ h=await S.dirHandles[S.std].getDirectoryHandle(c.dir); }catch(e){ continue; }
     const ck=parseChecks(await readText(h,CHECK_FILE));
     for(const x of (ck.checks||[])) items.push({dir:c.dir,kind:'check',item:x,c});
-    for(const x of (ck.images||[])) items.push({dir:c.dir,kind:'image',item:x,c});
+    for(const x of (ck.images||[])){
+      const previews=[];
+      try{
+        const pdir=await h.getDirectoryHandle(PROOF_IMG_DIR);
+        for(const im of (x.items||[])){
+          const fn=String(im.path||'').split('/').pop();
+          if(!fn) continue;
+          // 校正阶段的暂存图在底稿 校对图片/ 下；非暂存图（正式截图）按原路径读
+          try{
+            const file=String(im.path).startsWith(PROOF_IMG_DIR+'/')
+              ?await (await pdir.getFileHandle(fn)).getFile()
+              :await (await resolveFile(h,im.path)).getFile();
+            previews.push({name:fn,url:mgFigUrl(await file.arrayBuffer())});
+          }catch(e){}
+        }
+      }catch(e){}
+      items.push({dir:c.dir,kind:'image',item:x,c,previews});
+    }
   }
   return items;
 }
@@ -4089,10 +4174,12 @@ function renderMgApplyList(){
   if(!MG.applyItems||!MG.applyItems.length){ box.innerHTML='<div class="mg-hint">没有待应用的校正项（已全部处理，或无文字/图片校对）。</div>'; return; }
   box.innerHTML=MG.applyItems.map((a,i)=>{
     const t=a.kind==='check'?String(a.item.text||'').slice(0,160):((a.item.items||[]).length+' 张图');
+    const figs=a.kind==='image'&&a.previews&&a.previews.length
+      ?'<div class="mg-figs">'+a.previews.map(p=>'<img class="mg-thumb" data-mg-zoom="'+esc(p.url)+'" src="'+esc(p.url)+'" alt="'+esc(p.name)+'">').join('')+'</div>':'';
     return '<div class="mg-group" data-apply="'+i+'"><div class="mg-ghead">'+
       '<span class="mg-badge">'+(a.kind==='check'?'文字':'图片')+'</span>'+
       '<span class="mg-tag">'+esc(a.dir)+' · '+esc(a.item.id)+' · 栏'+esc(a.item.col)+'</span></div>'+
-      '<div class="mg-diff">'+esc(t)+'</div>'+
+      (a.kind==='image'?figs:'<div class="mg-diff">'+esc(t)+'</div>')+
       '<div class="mg-tools" style="margin:8px 0 0">'+
         '<button class="btn mini primary" data-apply-act="exec" data-idx="'+i+'">执行</button>'+
         '<button class="btn mini" data-apply-act="cancel" data-idx="'+i+'">取消</button>'+
@@ -4280,6 +4367,12 @@ $('#mgDoMerge').onclick=async()=>{
   }catch(e){ toast('统合失败：'+e.message); }
   finally{ showLoading(false); }
 };
+// 缩略图点开大图（统合/校正两阶段共用，事件委托到整个合并页）
+$('#appMerge').addEventListener('click',ev=>{
+  const t=ev.target.closest('[data-mg-zoom]');
+  if(t){ $('#mgZoomImg').src=t.dataset.mgZoom; $('#mgZoom').classList.remove('hidden'); return; }
+  if(ev.target.closest('#mgZoom')) $('#mgZoom').classList.add('hidden');
+});
 $('#mgApplyAllAuto').onclick=mgApplyAllAuto;
 $('#mgApplyList').addEventListener('click',ev=>{
   const b=ev.target.closest('[data-apply-act]'); if(!b) return;
